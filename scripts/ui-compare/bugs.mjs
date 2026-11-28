@@ -907,6 +907,67 @@ await spec("phone-fab-stays-under-dialog", { width: 390, height: 844 }, async (e
   if (before.bottom !== open.bottom) throw new Error(`the + moved from ${before.bottom} to ${open.bottom} (viewport ${before.vh}) when a dialog opened`)
 })
 
+// the icons in buttons draw at the size hope's buttons gave them: measured in
+// the DOM (the audit of the old build, ebc09005, against the hope-free one):
+// the upload panel's two 24px icons came out 8px wide (a padded button squeezed
+// them through the reset's svg max-width), and the icon-only buttons 14px where
+// hope's lg IconButton drew 18px
+await spec("button-icon-sizes", {}, async (env) => {
+  const { page } = env
+  const sizeOf = (locator) =>
+    locator
+      .first()
+      .locator("svg")
+      .first()
+      .evaluate((e) => {
+        const r = e.getBoundingClientRect()
+        return { w: Math.round(r.width * 10) / 10, h: Math.round(r.height * 10) / 10 }
+      })
+  const got = []
+  const expectAtLeast = async (what, locator, min) => {
+    await locator.first().waitFor({ state: "visible", timeout: 6000 })
+    const s = await sizeOf(locator)
+    got.push(`${what} ${s.w}x${s.h} (want ${min})`)
+    if (s.w < min - 0.5 || s.h < min - 0.5) throw new Error(`${what}: the icon is ${s.w}x${s.h}, hope drew it ${min}px (${got.join("; ")})`)
+  }
+  const bad = []
+  const check = async (what, locator, min) => {
+    try {
+      await expectAtLeast(what, locator, min)
+    } catch (e) {
+      bad.push(String(e.message).split(" (")[0])
+    }
+  }
+  await go(page, `${MOUNT}/文档`, 1200)
+  await check("top bar bookmark", page.getByRole("button", { name: tr("home.favorites.title") }), 18)
+  await check("layout switch", page.locator('button[aria-label="switch layout"]'), 18)
+  // the upload panel
+  await page.locator("[data-files-new]").click()
+  fire(page.locator('[role="menuitem"][data-action="upload"]'))
+  await page.locator('[role="dialog"]').first().waitFor({ timeout: 4000 })
+  await check("upload: choose folder", page.getByRole("button", { name: tr("home.upload.upload_folder") }), 24)
+  await check("upload: choose files", page.getByRole("button", { name: tr("home.upload.upload_files") }), 24)
+  await page.keyboard.press("Escape")
+  await page.locator('[role="dialog"]').first().waitFor({ state: "detached", timeout: 4000 }).catch(() => {})
+  // local settings: the number steppers
+  await page.locator("[data-files-more]").click()
+  fire(page.getByRole("menuitem", { name: tr("home.toolbar.local_settings") }).first())
+  await page.locator('[role="dialog"]').first().waitFor({ timeout: 4000 })
+  await check("local settings: decrease", page.locator('button[aria-label="decrease"]'), 16)
+  await check("local settings: increase", page.locator('button[aria-label="increase"]'), 16)
+  await page.keyboard.press("Escape")
+  await page.locator('[role="dialog"]').first().waitFor({ state: "detached", timeout: 4000 }).catch(() => {})
+  // the folder chooser's New Folder button
+  fire(await ctxEntry(page, `${MOUNT}/文档`, "笔记", "copy"))
+  await page.locator('[role="dialog"]').first().waitFor({ timeout: 4000 })
+  await check("folder chooser: new folder", page.getByRole("button", { name: tr("home.toolbar.mkdir") }), 14)
+  // a select of the settings pages
+  await go(page, "/@manage/settings/seed", 1500)
+  await check("seed settings: select chevron", page.locator("#seed_default_format"), 20)
+  log("button icon sizes", got.join("; "))
+  if (bad.length) throw new Error(`${bad.length} icons smaller than hope's:\n${bad.join("\n")}`)
+})
+
 // m1: the small controls the audit found are at least 32px to click
 await spec("click-targets-32", {}, async (env) => {
   const { page } = env
