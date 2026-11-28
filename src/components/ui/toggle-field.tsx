@@ -50,7 +50,9 @@ export const CheckboxField = (
   >
     <CheckboxControl />
     <Show when={props.children}>
-      <CheckboxLabel>{props.children}</CheckboxLabel>
+      <CheckboxLabel class="data-[disabled]:opacity-50">
+        {props.children}
+      </CheckboxLabel>
     </Show>
   </Checkbox>
 )
@@ -73,7 +75,9 @@ export const SwitchField = (props: ToggleFieldProps) => (
       <SwitchThumb />
     </SwitchControl>
     <Show when={props.children}>
-      <SwitchLabel>{props.children}</SwitchLabel>
+      <SwitchLabel class="data-[disabled]:opacity-50">
+        {props.children}
+      </SwitchLabel>
     </Show>
   </Switch>
 )

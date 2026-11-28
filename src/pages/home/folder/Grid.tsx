@@ -109,11 +109,11 @@ const GridLayout = (props: GridLayoutProps) => {
             when={virtual()}
             fallback={
               <div
-                class="viselect-container files-grid grid w-full gap-1"
+                // A class, not an inline style: the `.files-card .files-grid`
+                // rules of the poster wall must stay stronger than this default.
+                class="viselect-container files-grid grid w-full grid-cols-[repeat(auto-fill,minmax(var(--grid-min),1fr))] gap-1"
                 style={{
-                  "grid-template-columns": `repeat(auto-fill, minmax(${
-                    parseInt(local["grid_item_size"]) + 20
-                  }px,1fr))`,
+                  "--grid-min": `${parseInt(local["grid_item_size"]) + 20}px`,
                 }}
               >
                 <For each={order()}>{(i) => card(i)}</For>
