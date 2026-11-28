@@ -124,6 +124,9 @@ done
 # a sidecar subtitle for the first video only: switching to the second must
 # take its <track> away (P2: old tracks go before new ones come)
 printf '1\n00:00:00,500 --> 00:00:10,000\n第一个视频的字幕\n' > "$V/01 示例视频.srt"
+# a sidecar the way Windows tools write it: UTF-8 BOM, CRLF line ends, three
+# cues, the third one after 3 s (a parser that only knows LF reads one cue)
+printf '\xef\xbb\xbf1\r\n00:00:00,500 --> 00:00:02,000\r\n第一条字幕\r\n\r\n2\r\n00:00:02,500 --> 00:00:03,500\r\n第二条字幕\r\n\r\n3\r\n00:00:04,000 --> 00:00:10,000\r\n第三条字幕\r\n' > "$V/03 示例视频.srt"
 for spec in "1:1600x1000" "2:1000x1500" "3:1200x1200" "4:1920x1080" "5:900x1350" "6:1600x900"; do
   ffmpeg -loglevel error -f lavfi -i "gradients=s=${spec#*:}:seed=$((${spec%%:*}+20)):n=5" -frames:v 1 "$V/照片_0${spec%%:*}.jpg"
 done

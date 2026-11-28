@@ -883,6 +883,30 @@ await spec("phone-path-sheet-full-names", { width: 390, height: 844 }, async (en
   if (cut.length) throw new Error("names cut off: " + cut.map((l) => `${l.text}… ${l.at}`).join("; "))
 })
 
+// the phone's + stays where the viewport's bottom puts it while a dialog is open
+// (the audit of the hope-free build saw it 130px higher behind every dialog)
+await spec("phone-fab-stays-under-dialog", { width: 390, height: 844 }, async (env) => {
+  const { page } = env
+  await go(page, `${MOUNT}/文档`, 1200)
+  const fab = page.locator("[data-files-fab]")
+  const rect = () => fab.evaluate((e) => { const r = e.getBoundingClientRect(); return { top: Math.round(r.top), bottom: Math.round(r.bottom), vh: innerHeight } })
+  const before = await rect()
+  await fab.click()
+  await page.locator('[role="dialog"]').first().waitFor({ timeout: 3000 })
+  await page.waitForTimeout(700)
+  const open = await rect()
+  const info = await page.evaluate(() => {
+    const out = []
+    for (let e = document.querySelector("[data-files-fab]")?.parentElement; e; e = e.parentElement) {
+      const s = getComputedStyle(e)
+      if (s.transform !== "none" || s.filter !== "none" || s.backdropFilter !== "none" || s.willChange !== "auto" || s.contain !== "none" || s.perspective !== "none") out.push(`${e.tagName}.${String(e.className).slice(0, 40)} t=${s.transform} f=${s.filter} bf=${s.backdropFilter} wc=${s.willChange} c=${s.contain}`)
+    }
+    return { containing: out, html: getComputedStyle(document.documentElement).overflow, body: getComputedStyle(document.body).cssText.length ? [document.body.style.cssText, document.documentElement.style.cssText] : [] }
+  })
+  log("fab", JSON.stringify({ before, open, info }))
+  if (before.bottom !== open.bottom) throw new Error(`the + moved from ${before.bottom} to ${open.bottom} (viewport ${before.vh}) when a dialog opened`)
+})
+
 // m1: the small controls the audit found are at least 32px to click
 await spec("click-targets-32", {}, async (env) => {
   const { page } = env
@@ -2617,6 +2641,27 @@ await spec("viewer-subtitles", { chrome: true, init: viewerProbe }, async (env) 
   const back = await page.waitForFunction(() => (document.querySelector("movi-player")?.querySelectorAll("track").length ?? 0) === 1, undefined, { timeout: 20000 }).then(() => true, () => false)
   m = await movi(page)
   c("and back on the first it is there once", back && m.added === 1, m)
+  c.done()
+})
+
+// a sidecar with a BOM and CRLF line ends (what Windows tools write) keeps all
+// its cues: after a seek to the third, the screen shows the third
+await spec("viewer-subtitles-crlf", { chrome: true, init: viewerProbe }, async (env) => {
+  const { page } = env
+  const c = checker(env)
+  await go(page, VDIR, 1200)
+  await openRow(page, V3)
+  c("the dock opens", await seen(page, DOCK_OPEN))
+  const declared = await page.waitForFunction(() => (document.querySelector("movi-player")?.querySelectorAll("track").length ?? 0) > 0, undefined, { timeout: 20000 }).then(() => true, () => false)
+  c("the subtitle is declared", declared, await movi(page))
+  // the player must have the video loaded before a seek counts
+  await page.waitForFunction(() => (document.querySelector("movi-player")?.duration ?? 0) > 1, undefined, { timeout: 20000 }).catch(() => {})
+  await page.evaluate(() => { document.querySelector("movi-player").currentTime = 6 })
+  // the cue text is drawn inside the player's shadow root
+  const lines = `[...(document.querySelector("movi-player")?.shadowRoot?.querySelectorAll(".movi-subtitle-line") ?? [])]`
+  const shown = () => page.evaluate(`${lines}.map((e) => e.textContent.trim()).filter(Boolean).join("|")`)
+  const third = await page.waitForFunction(`${lines}.some((e) => e.textContent.includes("第三条字幕"))`, undefined, { timeout: 15000 }).then(() => true, () => false)
+  c("after a seek to 6 s the screen shows the third cue", third, { shown: await shown(), ...(await movi(page)) })
   c.done()
 })
 
