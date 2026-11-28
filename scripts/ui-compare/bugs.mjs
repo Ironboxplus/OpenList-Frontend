@@ -947,16 +947,13 @@ await spec("button-icon-sizes", {}, async (env) => {
   await page.locator('[role="dialog"]').first().waitFor({ timeout: 4000 })
   await check("upload: choose folder", page.getByRole("button", { name: tr("home.upload.upload_folder") }), 24)
   await check("upload: choose files", page.getByRole("button", { name: tr("home.upload.upload_files") }), 24)
-  await page.keyboard.press("Escape")
-  await page.locator('[role="dialog"]').first().waitFor({ state: "detached", timeout: 4000 }).catch(() => {})
   // local settings: the number steppers
+  await go(page, `${MOUNT}/文档`, 900)
   await page.locator("[data-files-more]").click()
   fire(page.getByRole("menuitem", { name: tr("home.toolbar.local_settings") }).first())
   await page.locator('[role="dialog"]').first().waitFor({ timeout: 4000 })
   await check("local settings: decrease", page.locator('button[aria-label="decrease"]'), 16)
   await check("local settings: increase", page.locator('button[aria-label="increase"]'), 16)
-  await page.keyboard.press("Escape")
-  await page.locator('[role="dialog"]').first().waitFor({ state: "detached", timeout: 4000 }).catch(() => {})
   // the folder chooser's New Folder button
   fire(await ctxEntry(page, `${MOUNT}/文档`, "笔记", "copy"))
   await page.locator('[role="dialog"]').first().waitFor({ timeout: 4000 })
