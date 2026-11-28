@@ -49,7 +49,7 @@ on:
         required: false
         default: ""
       frontend_src:
-        description: "Old-code run: build src/ of this commit, with the specs of the checked-out ref"
+        description: "Old-code run: build src/ and the dependencies of this commit, with the specs of the checked-out ref"
         required: false
         default: ""
 
@@ -76,6 +76,11 @@ jobs:
           git fetch --no-tags --depth=1 origin "$SRC_SHA"
           rm -rf src
           git checkout FETCH_HEAD -- src
+          # the old source builds with the old dependencies (a commit from
+          # before a dependency left has to find it again)
+          for f in package.json pnpm-lock.yaml pnpm-workspace.yaml patches vite.config.ts index.html; do
+            if git cat-file -e "FETCH_HEAD:$f" 2>/dev/null; then git checkout FETCH_HEAD -- "$f"; fi
+          done
 
       - uses: actions/setup-node@v7
         with:

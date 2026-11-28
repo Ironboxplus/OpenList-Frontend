@@ -440,6 +440,34 @@ scr("share-password-ok", async (h) => {
 }, { guest: true })
 at("share-as-admin", `/@s/${shares.open}`, null, { wait: 1500 })
 
+// ---------- icon boxes ----------
+// Every drawn svg of the page as [key, width, height] (DOM boxes, not pixels),
+// so two builds of the same screen can be compared icon by icon. The key
+// avoids class names, which differ between builds: the control the svg sits in
+// (tag, aria-label / title / data-action / text), the svg's place in it, and the
+// n-th time that key came up on the screen.
+function iconBoxes() {
+  const out = []
+  const seen = new Map()
+  const owners = new Map()
+  const sel = 'button,a,[role="menuitem"],[role="tab"],[role="option"],label,summary,li'
+  for (const svg of document.querySelectorAll("svg")) {
+    const r = svg.getBoundingClientRect()
+    if (r.width === 0 || r.height === 0) continue
+    const st = getComputedStyle(svg)
+    if (st.visibility === "hidden" || st.display === "none") continue
+    const owner = svg.closest(sel) || svg.parentElement
+    const name = (owner.getAttribute("aria-label") || owner.getAttribute("title") || owner.getAttribute("data-action") || owner.textContent || "").trim().replace(/\s+/g, " ").slice(0, 24)
+    const at = owners.get(owner) ?? 0
+    owners.set(owner, at + 1)
+    const base = `${owner.tagName.toLowerCase()}|${name}|${at}`
+    const n = seen.get(base) ?? 0
+    seen.set(base, n + 1)
+    out.push([`${base}|${n}`, Math.round(r.width * 10) / 10, Math.round(r.height * 10) / 10])
+  }
+  return out
+}
+
 // ---------- run ----------
 function rel(p) {
   return path.relative(out, p).replace(/\\/g, "/")
@@ -474,6 +502,7 @@ async function runScreen(env, s) {
     shot = rel(file)
   } catch {}
   const res = await Promise.race([page.evaluate(layoutChecks).catch(() => null), sleep(10000).then(() => null)])
+  const icons = await Promise.race([page.evaluate(iconBoxes).catch(() => null), sleep(10000).then(() => null)])
   if (failed) findings.push({ ...base, type: "step-failed", detail: failed, el: "", screenshot: shot })
   if (!res) findings.push({ ...base, type: "checks-failed", detail: "layout checks did not return", el: "", screenshot: shot })
   for (const f of res?.findings ?? []) findings.push({ ...base, ...f, count: res.counts[f.type], screenshot: shot })
@@ -483,7 +512,7 @@ async function runScreen(env, s) {
     seen.add(type + detail)
     ;(type === "expected" ? expected : findings).push({ ...base, type, detail, el: "", screenshot: shot })
   }
-  screens.push({ ...base, shot, ok: !failed, counts: res?.counts ?? {} })
+  screens.push({ ...base, shot, ok: !failed, counts: res?.counts ?? {}, icons: icons ?? [] })
   log(`${s.id} ${env.width} ${env.theme}`, failed ? `FAILED ${failed}` : "ok", JSON.stringify(res?.counts ?? {}))
 }
 
