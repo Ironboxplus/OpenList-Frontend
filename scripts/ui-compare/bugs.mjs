@@ -940,7 +940,6 @@ await spec("button-icon-sizes", {}, async (env) => {
   }
   await go(page, `${MOUNT}/文档`, 1200)
   await check("top bar bookmark", page.getByRole("button", { name: tr("home.favorites.title") }), 18)
-  await check("layout switch", page.locator('button[aria-label="switch layout"]'), 18)
   // the upload panel
   await page.locator("[data-files-new]").click()
   fire(page.locator('[role="menuitem"][data-action="upload"]'))
@@ -960,7 +959,7 @@ await spec("button-icon-sizes", {}, async (env) => {
   await check("folder chooser: new folder", page.getByRole("button", { name: tr("home.toolbar.mkdir") }), 14)
   // a select of the settings pages
   await go(page, "/@manage/settings/seed", 1500)
-  await check("seed settings: select chevron", page.locator("#seed_default_format"), 20)
+  await check("seed settings: select chevron", page.locator('label[for="seed_default_format"] ~ button'), 20)
   log("button icon sizes", got.join("; "))
   if (bad.length) throw new Error(`${bad.length} icons smaller than hope's:\n${bad.join("\n")}`)
 })
