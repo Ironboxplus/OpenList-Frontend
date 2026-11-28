@@ -28,6 +28,9 @@
   --destructive-foreground: hsl(0 0% 100%);
   --success: hsl(142 64% 28%);
   --warning: hsl(32 95% 32%);
+  /* hope's `accent` scheme (the upload panel's Choose Folder), measured on the
+     old build's screenshots: #5746af text on a #ede9fe tint */
+  --violet: #5746af;
   /* 1.5:1 against the canvas, so a card's edge is seen, not guessed at */
   --border: #c9c9c9;
   --input: #d0d0d0;
@@ -62,6 +65,7 @@
   --destructive-foreground: hsl(0 0% 100%);
   --success: hsl(142 60% 52%);
   --warning: hsl(38 92% 56%);
+  --violet: #9e8cfc;
   /* 29 or more off every lifted surface: #3d3d3d was 23 off the menus
      (--popover) and 19 off --muted, under the audit's border-faint threshold
      of 24 (the menus, the sign-in card, the Me sheet's storage card) */
@@ -130,6 +134,7 @@ html.shell-phone body {
   --color-destructive-foreground: var(--destructive-foreground);
   --color-success: var(--success);
   --color-warning: var(--warning);
+  --color-violet: var(--violet);
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);

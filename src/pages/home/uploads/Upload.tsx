@@ -308,13 +308,14 @@ const Upload = () => {
               <div class="flex flex-col items-center gap-y-2">
                 <Button
                   variant="subtle"
-                  class="size-10"
+                  size="icon-lg"
+                  class="bg-violet/10 text-violet hover:bg-violet/20"
                   aria-label={t("home.upload.upload_folder")}
                   onClick={() => {
                     folderInput.click()
                   }}
                 >
-                  <RiDocumentFolderUploadFill size="1.2rem" />
+                  <RiDocumentFolderUploadFill size="1.5rem" />
                 </Button>
                 <p class="text-sm text-muted-foreground text-center">
                   {t("home.upload.upload_folder")}
@@ -324,13 +325,13 @@ const Upload = () => {
               <div class="flex flex-col items-center gap-y-2">
                 <Button
                   variant="subtle"
-                  class="size-10"
+                  size="icon-lg"
                   aria-label={t("home.upload.upload_files")}
                   onClick={() => {
                     fileInput.click()
                   }}
                 >
-                  <RiDocumentFileUploadFill size="1.2rem" />
+                  <RiDocumentFileUploadFill size="1.5rem" />
                 </Button>
                 <p class="text-sm text-muted-foreground text-center">
                   {t("home.upload.upload_files")}

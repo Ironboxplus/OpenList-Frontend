@@ -257,7 +257,7 @@ const SeedSettings = () => {
               {t("settings_seed.default_format")}
             </label>
             <SimpleSelect
-              class="w-full"
+              class="w-full [&>svg]:size-5"
               options={FORMATS.map((format) => ({
                 value: format,
                 label: t(`settings.seed_default_formats.${format}`),

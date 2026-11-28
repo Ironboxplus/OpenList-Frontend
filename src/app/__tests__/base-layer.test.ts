@@ -68,10 +68,12 @@ describe("base.css", () => {
     expect(r["p, h1, h2, h3, h4, h5, h6"]).toMatchObject({
       "overflow-wrap": "break-word",
     })
-    expect(r["img, picture, video, canvas, svg"]).toMatchObject({
+    expect(r["img, picture, video, canvas"]).toMatchObject({
       display: "block",
       "max-width": "100%",
     })
+    // an icon keeps its size: no max-width squeezes it inside a narrow box
+    expect(r.svg).toEqual({ display: "block" })
     expect(r["button, input, textarea, select, optgroup"]).toMatchObject({
       "font-family": "inherit",
       "font-size": "100%",

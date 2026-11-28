@@ -30,7 +30,7 @@ export const CreateFolderButton = (props: { handler?: FolderTreeHandler }) => {
       class="gap-1.5"
       onClick={() => props.handler?.startCreateFolder()}
     >
-      {<CgFolderAdd />}
+      <CgFolderAdd class="size-3.5" />
       {t("home.toolbar.mkdir")}
     </Button>
   )

@@ -40,7 +40,10 @@ export const buttonVariants = cva(
         icon: "h-9 w-9",
         "icon-xs": "h-6 w-6",
         "icon-sm": "h-8 w-8",
-        "icon-lg": "h-10 w-10",
+        // text-lg is the size of the glyph: an icon without its own size is
+        // 1em, and hope's `lg` IconButton drew it 18px (the box is 2.5rem here,
+        // not hope's 3rem, but the glyph stayed 1.125rem)
+        "icon-lg": "h-10 w-10 text-lg",
       },
     },
     defaultVariants: {

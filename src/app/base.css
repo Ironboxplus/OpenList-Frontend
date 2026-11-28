@@ -64,10 +64,17 @@ h6 {
 img,
 picture,
 video,
-canvas,
-svg {
+canvas {
   display: block;
   max-width: 100%;
+}
+
+/* An svg is an icon far more often than a picture: it keeps the size it was
+   given. With max-width: 100% a flex item whose box is narrower than its icon
+   (a padded button, a 2rem cell) squeezed the icon to the width left over
+   (the upload panel's 24px icons came out 8px wide). */
+svg {
+  display: block;
 }
 
 button,
