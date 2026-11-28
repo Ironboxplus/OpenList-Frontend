@@ -111,7 +111,7 @@
     "mitt": "^3.0.1",
     "monaco-editor": "0.57.0",
     "motion": "^14.14.0",
-    "movi-player": "https://github.com/Ironboxplus/movi-player/releases/download/v0.4.1-openlist.7/movi-player-0.4.1-openlist.7.tgz",
+    "movi-player": "https://github.com/Ironboxplus/movi-player/releases/download/v0.4.1-openlist.6/movi-player-0.4.1-openlist.6.tgz",
     "mpegts.js": "1.8.2",
     "qrcode": "^1.5.4",
     "rehype-katex": "7.0.1",

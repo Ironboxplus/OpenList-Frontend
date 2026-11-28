@@ -2656,12 +2656,24 @@ await spec("viewer-subtitles-crlf", { chrome: true, init: viewerProbe }, async (
   c("the subtitle is declared", declared, await movi(page))
   // the player must have the video loaded before a seek counts
   await page.waitForFunction(() => (document.querySelector("movi-player")?.duration ?? 0) > 1, undefined, { timeout: 20000 }).catch(() => {})
+  // choose the subtitle the way the menu does: by its language entry
+  const listed = await page.waitForFunction(() => (document.querySelector("movi-player")?.player?.getSubtitleLangs?.().length ?? 0) > 0, undefined, { timeout: 20000 }).then(() => true, () => false)
+  c("the player lists it", listed, await page.evaluate(() => JSON.stringify(document.querySelector("movi-player")?.player?.getSubtitleLangs?.() ?? null)))
+  await page.evaluate(async () => {
+    const p = document.querySelector("movi-player").player
+    const first = p.getSubtitleLangs()[0]
+    if (first && !first.active) await p.selectSubtitleLang(first.lang)
+  })
   await page.evaluate(() => { document.querySelector("movi-player").currentTime = 6 })
   // the cue text is drawn inside the player's shadow root
   const lines = `[...(document.querySelector("movi-player")?.shadowRoot?.querySelectorAll(".movi-subtitle-line") ?? [])]`
   const shown = () => page.evaluate(`${lines}.map((e) => e.textContent.trim()).filter(Boolean).join("|")`)
   const third = await page.waitForFunction(`${lines}.some((e) => e.textContent.includes("第三条字幕"))`, undefined, { timeout: 15000 }).then(() => true, () => false)
-  c("after a seek to 6 s the screen shows the third cue", third, { shown: await shown(), ...(await movi(page)) })
+  const state = await page.evaluate(() => {
+    const el = document.querySelector("movi-player")
+    return { langs: el.player?.getSubtitleLangs?.(), overlay: (el.shadowRoot?.querySelector(".movi-subtitle-overlay")?.innerHTML ?? "").slice(0, 200), paused: el.paused }
+  })
+  c("after a seek to 6 s the screen shows the third cue", third, { shown: await shown(), state, ...(await movi(page)) })
   c.done()
 })
 
