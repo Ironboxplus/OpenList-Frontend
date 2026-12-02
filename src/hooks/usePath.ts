@@ -162,8 +162,8 @@ export const usePath = () => {
         if (isShare() && parentOf(path) === "/@s") {
           // a share of one file: its root is the file, a folder of one
           setSingleFileShare(true)
-          ObjStore.setListing(path, [data], 1)
-          ObjStore.setWrite(false)
+          ObjStore.setObjs([data])
+          ObjStore.set({ listed: path, total: 1, write: false })
           ObjStore.setReadme(data.readme)
           ObjStore.setHeader(data.header)
           setViewerPath(path)
@@ -205,7 +205,9 @@ export const usePath = () => {
         if (append) {
           appendObjs(data.content)
         } else {
-          ObjStore.setListing(path, data.content ?? [], data.total)
+          ObjStore.setObjs(data.content ?? [])
+          ObjStore.setTotal(data.total)
+          ObjStore.set({ listed: path })
           setSingleFileShare(false)
         }
         if (onlyList) {
