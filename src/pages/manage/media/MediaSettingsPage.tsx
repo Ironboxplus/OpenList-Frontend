@@ -34,6 +34,7 @@ const BASE_KEYS = [
   "media_subsonic_allow_password_auth",
   "media_subsonic_proxy_stream",
   "media_proxy_cover",
+  "media_scan_on_download",
   "subtitle_prefetch_library",
   "subtitle_extract_concurrency",
   "subtitle_cache_max_mb",
