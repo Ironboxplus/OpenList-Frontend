@@ -212,6 +212,10 @@ jobs:
           BIN_MOUNT=""
           [ -x "$RUNNER_TEMP/openlist-bin/openlist" ] && BIN_MOUNT="-v $RUNNER_TEMP/openlist-bin/openlist:/opt/openlist/openlist:ro"
           IMAGE="${{ inputs.openlist_image || 'ghcr.io/ironboxplus/openlist-ffmpeg:front-rolling' }}"
+          # ghcr drops a blob download now and then ("httpReadSeeker: failed open
+          # ... EOF", runs 46941299669, 46942633822, 46942642594): the pull is tried
+          # again, and docker run below pulls once more if every try failed
+          for i in 1 2 3 4; do docker pull -q "$IMAGE" && break; sleep $((i * 15)); done
           docker run -d --name openlist -p 5244:5244 -e FRONTEND_SOURCE=embedded -v "$RUNNER_TEMP/oldata:/opt/openlist/data" -v "$SAMPLES:/samples" $AUDIT_MOUNT $DIST_MOUNT $BIN_MOUNT "$IMAGE"
           # what ran: the image by its digest, the backend by its commit
           {
