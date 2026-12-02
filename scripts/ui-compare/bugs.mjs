@@ -1651,6 +1651,10 @@ const heightRun = (frames, from, to) => {
   const t = (i) => span[i][0]
   return {
     lead: t(startIdx - 1) - from,
+    // the first frame it was seen moving, and the first frame after `from`
+    // (span[0] is the entry taken at `from` itself)
+    next: t(startIdx) - from,
+    first: span.length > 1 ? t(1) - from : 0,
     ...b,
     frames: span.slice(Math.max(0, startIdx - 2), b.endIdx + 2).map((f) => [f[0] - from, f[3]]),
     from: h[0],
@@ -1695,6 +1699,17 @@ const runBounds = (times, h, startIdx) => {
  * bounds no more than three frames apart (lead, 11-28: a wider bracket checks
  * nothing; 46048158984 read 1093ms for 500).
  */
+/**
+ * A height that waits `ms` before it moves is not seen moving before then on
+ * its own clock. Motion counts from the call (at the mark) unless its first
+ * frame comes over 40ms after it, when it counts from that frame instead
+ * (motion-dom resolve-start-time). Until 12-03 this was "the last resting
+ * frame at 24ms or later", a 60fps frame before the lead, read a frame late
+ * (the probe read the height before Motion wrote it); at the frame's end, on
+ * 18-23ms frames, the last resting frame can be 23ms (46965684173) while the
+ * first moving one is past 40.
+ */
+const leadOk = (run, ms) => !!run && run.next + 2 >= (run.first > 40 ? run.first : 0) + ms
 const runWidthOk = (run) => !!run && run.ran - run.moved <= 3 * run.frame
 const ranFor = (run, ms) => runWidthOk(run) && run.moved - 2 <= ms && ms <= run.ran + run.frame
 await spec("motion-collapsible", { init: overlayProbe, video: true }, async (env) => {
@@ -1726,7 +1741,7 @@ await spec("motion-collapsible", { init: overlayProbe, video: true }, async (env
   // the height runs on Motion's JS clock: measured by frame (heightRun)
   for (const [name, run] of [["opening", enter], ["folding", exit]])
     if (run && !runWidthOk(run)) bad.push(`the frames do not pin the ${name} down (bounds over 3 frames apart): ${JSON.stringify(run)}`)
-  if (!ranFor(enter, 220) || enter.lead < 24) bad.push(`height should open in 220ms after 40ms: ${JSON.stringify(enter)}`)
+  if (!ranFor(enter, 220) || !leadOk(enter, 40)) bad.push(`height should open in 220ms after 40ms: ${JSON.stringify(enter)}`)
   if (!ranFor(exit, 180) || exit.to !== 0) bad.push(`height should fold in 180ms to 0: ${JSON.stringify(exit)}`)
   if (!fadeIn || Math.abs(fadeIn.duration - 220) > 2 || fadeIn.easing !== STANDARD) bad.push(`body should fade in 220ms ${STANDARD}`)
   if (!fadeOut || Math.abs(fadeOut.duration - 180) > 2 || fadeOut.easing !== STANDARD) bad.push(`body should fade out 180ms ${STANDARD}`)
@@ -2761,7 +2776,7 @@ await spec("motion-measure-selftest", {}, async (env) => {
   }
   // the collapsible's opening: 0 to 74, emphasized-decelerate after its 40ms
   // lead (MotionTokens collapseLead), from its mark
-  const open = async (ms) => {
+  const open = async (ms, lead = 40) => {
     await page.evaluate(() => {
       const el = document.querySelector('[data-motion="selftest"]')
       el.removeAttribute("data-expanded")
@@ -2769,12 +2784,13 @@ await spec("motion-measure-selftest", {}, async (env) => {
       el.style.height = "0px"
     })
     await sleep(300)
-    await page.evaluate(() => {
+    // marked and started in one task, as the collapsible is
+    await page.evaluate(([ms, curve, lead]) => {
       const el = document.querySelector('[data-motion="selftest"]')
       el.removeAttribute("data-closed")
       el.setAttribute("data-expanded", "")
-    })
-    await page.evaluate(([ms, curve]) => window.__fake('[data-motion="selftest"]', 0, 74, ms, curve, 40), [ms, DEC])
+      return window.__fake('[data-motion="selftest"]', 0, 74, ms, curve, lead)
+    }, [ms, DEC, lead])
     await sleep(300)
     const rec = await page.evaluate(() => window.__overlayMotion.find((r) => r.kind === "selftest"))
     const mark = rec.marks.filter((m) => m[1] === "expanded").pop()[0]
@@ -2790,6 +2806,13 @@ await spec("motion-measure-selftest", {}, async (env) => {
     log(`selftest ${what}`, JSON.stringify({ right: right.map((r) => ({ end: brief(r.end), callback: brief(r.callback), callbackPasses: ranFor(r.callback, ms) })), slow: slow.map((r) => brief(r.end)) }))
     c(`${what} of ${ms}ms on a starved page reads ${ms}ms, every time`, right.every((r) => ranFor(r.end, ms)), right.map((r) => r.end))
     c(`one of ${2 * ms}ms does not read ${ms}ms, every time`, slow.every((r) => !ranFor(r.end, ms)), slow.map((r) => r.end))
+    if (measure === open) {
+      // the lead: kept, it reads; left out, it does not
+      const early = []
+      for (let i = 0; i < 3; i++) early.push(await open(ms, 0))
+      c("the opening's 40ms lead reads, every time", right.every((r) => leadOk(r.end, 40)), right.map((r) => r.end))
+      c("one without the lead does not read it, every time", early.every((r) => !leadOk(r.end, 40)), early.map((r) => r.end))
+    }
   }
   c.done()
 })
