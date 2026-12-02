@@ -11,6 +11,7 @@ import {
   mediaReady,
   toggleLibrary,
 } from "../media/state"
+import { canScanFolders } from "../media/scan-support"
 
 /** Admin: mark this folder as a video library, or remove the mark. */
 export const LibraryMenuItem = () => {
@@ -33,12 +34,20 @@ export const LibraryMenuItem = () => {
 /**
  * Admin, in a video library or a folder of one: add what is new here to the
  * library (files that came another way than a download through OpenList).
+ * Only when the server has the incremental scan (an older one does not).
  */
 export const ScanFolderMenuItem = () => {
   const t = useT()
   const { pathname } = useRouter()
   return (
-    <Show when={UserMethods.is_admin(me()) && mediaReady() && inLibrary()}>
+    <Show
+      when={
+        UserMethods.is_admin(me()) &&
+        mediaReady() &&
+        inLibrary() &&
+        canScanFolders()
+      }
+    >
       <DropdownMenuItem
         data-media-scan-folder
         onSelect={() => {
