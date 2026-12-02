@@ -2731,15 +2731,27 @@ for (const dir of NAMESAKE_DIRS) {
       return d
     }
     await go(page, dir, 1200)
+    // in its parent's menus it is a folder: nothing to open it with, and its
+    // download is the package of a folder
+    await item(page, NAMESAKE).click({ button: "right" })
+    await page.locator('[role="menu"]').first().waitFor({ timeout: 3000 }).catch(() => {})
+    c("its menu is a folder's: no Open with", (await page.locator('[role="menu"] [data-action="open_with"]').count()) === 0)
+    await page.locator('[role="menu"] [data-action="download"]').first().click({ timeout: 3000 }).catch(() => {})
+    c("its download is a folder's package", await page.getByText(tr("home.toolbar.pre_package_download-tips")).first().waitFor({ timeout: 5000 }).then(() => true, () => false))
+    await page.getByRole("button", { name: tr("global.cancel") }).last().click({ timeout: 2000 }).catch(() => {})
+    await page.keyboard.press("Escape")
+    await page.locator('[data-action="cancel_select"]').click({ timeout: 2000 }).catch(() => {})
     await openRow(page, NAMESAKE)
     const t0 = { ...calls }
     await stays("from its parent")
     c("from its parent: one listing of it, no request after another", calls.list - t0.list <= 2 && calls.get - t0.get <= 2, { ...calls, from: t0 })
+    c("the breadcrumb ends on the folder", ((await page.locator('nav[aria-label="breadcrumb"] [aria-current="page"]').last().textContent({ timeout: 3000 }).catch(() => "")) ?? "").trim() === NAMESAKE)
     // its file: the player over the folder, Back to the folder
     await openRow(page, NAMESAKE)
     c("its file opens the docked player", await seen(page, DOCK_OPEN, 15000))
     c("at the file's address", pathOf(page) === `${folder}/${NAMESAKE}`, pathOf(page))
     c("and plays", await playing(page))
+    c("over the folder: the breadcrumb still ends on it", ((await page.locator('nav[aria-label="breadcrumb"] [aria-current="page"]').last().textContent({ timeout: 3000 }).catch(() => "")) ?? "").trim() === NAMESAKE)
     await page.goBack()
     c("Back closes the player", await closedDock(page, 10000))
     await stays("Back")
