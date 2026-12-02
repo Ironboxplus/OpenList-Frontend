@@ -2664,9 +2664,35 @@ const loopProbe = () => {
       return orig(...a)
     }
   }
-  addEventListener("DOMContentLoaded", () =>
-    new MutationObserver(() => p.titles++).observe(document.head, { subtree: true, childList: true, characterData: true }),
-  )
+  // every mutation of <head>, with what it was: a title change and a stylesheet
+  // or preload added by a lazy chunk look the same to a bare counter
+  p.muts = []
+  let title = ""
+  const desc = (n) => {
+    if (n.nodeType !== 1) return `#${n.nodeName}${n.nodeValue ? " " + JSON.stringify(n.nodeValue.slice(0, 80)) : ""}`
+    const href = n.getAttribute("href") || n.getAttribute("src") || ""
+    // the path only: no query (a sign) ever goes to the log
+    const path = href ? " " + href.split("?")[0].split("#")[0] : ""
+    const attrs = ["rel", "as", "name", "property", "id"].map((a) => (n.getAttribute(a) ? ` ${a}=${n.getAttribute(a)}` : "")).join("")
+    return `<${n.localName}${attrs}${path}>${n.localName === "style" ? ` ${(n.textContent || "").length}ch` : ""}`
+  }
+  addEventListener("DOMContentLoaded", () => {
+    title = document.title
+    new MutationObserver((ms) => {
+      p.titles++
+      const now = document.title
+      for (const m of ms)
+        p.muts.push({
+          t: Math.round(performance.now()),
+          type: m.type,
+          target: m.target.nodeType === 1 ? `${m.target.localName}${m.attributeName ? "@" + m.attributeName : ""}` : `${m.target.parentNode?.localName}>${m.target.nodeName}`,
+          added: [...m.addedNodes].map(desc),
+          removed: [...m.removedNodes].map(desc),
+          title: title === now ? undefined : [title, now],
+        })
+      title = now
+    }).observe(document.head, { subtree: true, childList: true, characterData: true, attributes: true })
+  })
 }
 const namesakeReady = (async () => {
   if (only && !only.test("namesake-folder")) return
@@ -2712,7 +2738,8 @@ for (const dir of NAMESAKE_DIRS) {
       if (p.endsWith("/api/fs/get")) calls.get++
     })
     // in the page, unless it has stopped answering
-    const probe = () => Promise.race([page.evaluate(() => ({ ...window.__loop, title: document.title })), sleep(3000).then(() => null)])
+    const probe = () =>
+      Promise.race([page.evaluate(() => ({ writes: window.__loop.writes, titles: window.__loop.titles, muts: window.__loop.muts.length, now: Math.round(performance.now()), title: document.title })), sleep(3000).then(() => null)])
     // lands on the folder's list, then 5 s with nothing more: no request for
     // the listing or the object, no history write, no title change
     const stays = async (how) => {
@@ -2728,6 +2755,11 @@ for (const dir of NAMESAKE_DIRS) {
         total: { ...calls },
         path: pathOf(page),
       }
+      // what changed in <head>, in ms from the start of the window (before it: negative)
+      const muts = await page.evaluate(() => window.__loop.muts).catch(() => [])
+      const rel = (m) => ({ ...m, t: m.t - (before.at?.now ?? 0) })
+      d.head = muts.slice(before.at?.muts ?? 0).map(rel)
+      if (d.head.length) d.earlier = muts.slice(0, before.at?.muts ?? 0).map(rel).slice(-8)
       c(`${how}: lands on the folder's list`, landed && pathOf(page) === folder && !(await page.locator(DOCK_OPEN).count().catch(() => 1)), d)
       c(`${how}: then stays (no listing, fs/get, history write or title change in 5 s)`, d.list === 0 && d.get === 0 && d.writes === 0 && d.titles === 0, d)
       return d
