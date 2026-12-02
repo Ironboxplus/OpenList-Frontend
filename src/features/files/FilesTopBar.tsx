@@ -1,4 +1,8 @@
-import { LibraryBadge, LibraryMenuItem } from "./LibraryMenuItem"
+import {
+  LibraryBadge,
+  LibraryMenuItem,
+  ScanFolderMenuItem,
+} from "./LibraryMenuItem"
 import {
   TbArrowLeft,
   TbCheckbox,
@@ -448,6 +452,7 @@ const MoreMenu = (props: { phone?: boolean }) => {
         </Show>
         <AdminMediaItem />
         <LibraryMenuItem />
+        <ScanFolderMenuItem />
         <DropdownMenuItem onSelect={toggleCheckbox} class="gap-2">
           <TbCheckbox class="size-4" />
           {tt("toggle_checkbox")}

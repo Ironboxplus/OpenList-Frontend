@@ -6,6 +6,7 @@ import { packStage } from "./pack"
 import type { ErrorInput } from "../notifications/store"
 import type { LocalUpload, UploadStatus } from "./local-uploads"
 import type {
+  MediaScanJob,
   ObjectRef,
   SyncSnapshot,
   SyncStats,
@@ -37,6 +38,8 @@ export interface TacheRaw {
   end_time: string | null
   total_bytes: number
   error: string
+  /** A finished offline download's scan into a video library, if any. */
+  media_scan?: MediaScanJob | null
 }
 
 export const TACHE_TYPES = [
@@ -203,6 +206,7 @@ export const mapTache = (
     startedAt,
     updatedAt: touchedAt,
     endedAt,
+    ...(raw.media_scan ? { mediaScan: raw.media_scan } : {}),
     version: 1,
     correlationId: raw.id,
     legacy: {

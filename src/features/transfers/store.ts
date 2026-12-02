@@ -1,7 +1,11 @@
 // The single polling service behind Transfers and the Task Center. The whole
 // app has exactly one timer, owned by this store.
 import { batch, createMemo, createRoot, createSignal, untrack } from "solid-js"
-import type { SyncSnapshot, UnifiedTask } from "~/platform/contracts/task"
+import {
+  mediaScanPending,
+  type SyncSnapshot,
+  type UnifiedTask,
+} from "~/platform/contracts/task"
 import {
   isTacheType,
   mapLocalUpload,
@@ -21,6 +25,12 @@ import { createStallTracker } from "./stall"
 
 export const FAST_MS = 2000
 export const SLOW_MS = 15000
+/**
+ * While a finished download's files are being added to the media library,
+ * the done lists (where the download now is) are read this often, so the
+ * outcome is told soon after the scan ends.
+ */
+export const MEDIA_MS = 5000
 /** One done-list fetch per this many undone fetches. */
 export const DONE_EVERY = 4
 
@@ -71,6 +81,13 @@ export interface StoreDeps {
    * failures (the same "unseen" the badge dot uses), unless it ended long ago.
    */
   onFailed?: (task: UnifiedTask) => void
+  /**
+   * Called when the media scan of a finished download starts ("started": seen
+   * running after the first load) and when it ends ("ended"), once per scan
+   * however many tasks share it. A scan already over at the first load is
+   * history and not reported.
+   */
+  onMediaScan?: (task: UnifiedTask, phase: "started" | "ended") => void
 }
 
 export type SyncCapability = "unknown" | "yes" | "no"
@@ -134,6 +151,10 @@ export const createTransfersStore = (deps: StoreDeps) =>
         .filter((t) => t.state === "failed")
         .map((t) => t.id),
     )
+    /** Downloads whose files are still being added to the media library. */
+    const mediaPending = createMemo(
+      () => tasks().filter((t) => mediaScanPending(t.mediaScan)).length,
+    )
     const failedUnseenCount = createMemo(
       () => failedIds().filter((id) => !seen().has(id)).length,
     )
@@ -185,6 +206,43 @@ export const createTransfersStore = (deps: StoreDeps) =>
       }
     }
 
+    // A scan is reported by its id: tasks that share one scan (two downloads
+    // into one folder) are told once. One that was running at the first load
+    // is told when it ends; one already over then is not told at all.
+    const scanStarted = new Set<string>()
+    const scanSeenRunning = new Set<string>()
+    const scanEnded = new Set<string>()
+    let scansBaselined = false
+    const detectMediaScans = () => {
+      for (const t of untrack(tasks)) {
+        const job = t.mediaScan
+        if (!job) continue
+        const report = (phase: "started" | "ended") => {
+          try {
+            deps.onMediaScan?.(t, phase)
+          } catch {
+            // a listener must not break polling
+          }
+        }
+        if (mediaScanPending(job)) {
+          scanSeenRunning.add(job.id)
+          if (scansBaselined && !scanStarted.has(job.id)) {
+            scanStarted.add(job.id)
+            report("started")
+          }
+          continue
+        }
+        if (scanEnded.has(job.id)) continue
+        scanEnded.add(job.id)
+        const age = deps.now().getTime() - Date.parse(job.ended_at ?? "")
+        const news =
+          scanSeenRunning.has(job.id) ||
+          (scansBaselined && Number.isFinite(age) && age < RECENT_MS)
+        if (news) report("ended")
+      }
+      scansBaselined = true
+    }
+
     // ---- polling ----------------------------------------------------------
     let timer: ReturnType<typeof setTimeout> | undefined
     let started = false
@@ -195,7 +253,11 @@ export const createTransfersStore = (deps: StoreDeps) =>
     let infoLogged = false
 
     const interval = () =>
-      viewers > 0 && activeCount() > 0 ? FAST_MS : SLOW_MS
+      viewers > 0 && activeCount() > 0
+        ? FAST_MS
+        : mediaPending() > 0
+          ? MEDIA_MS
+          : SLOW_MS
 
     const schedule = () => {
       if (timer !== undefined) clearTimeout(timer)
@@ -295,7 +357,12 @@ export const createTransfersStore = (deps: StoreDeps) =>
       // it doesn't vanish until the next scheduled done poll.
       const vanished = [...before].some((id) => !after.has(id))
       let nextDone: ReturnType<typeof emptyByType> | undefined
-      if (full || vanished || undoneSinceDone >= DONE_EVERY - 1) {
+      if (
+        full ||
+        vanished ||
+        untrack(mediaPending) > 0 ||
+        undoneSinceDone >= DONE_EVERY - 1
+      ) {
         nextDone = await fetchSide(true, now)
         undoneSinceDone = 0
       } else {
@@ -324,6 +391,7 @@ export const createTransfersStore = (deps: StoreDeps) =>
       })
       detectSucceeded()
       detectFailed()
+      detectMediaScans()
       if (syncGone) void loadHistory()
     }
 
@@ -489,6 +557,10 @@ export const createTransfersStore = (deps: StoreDeps) =>
       reported.clear()
       failedReported.clear()
       baselined = false
+      scanStarted.clear()
+      scanSeenRunning.clear()
+      scanEnded.clear()
+      scansBaselined = false
     }
 
     const markFailedSeen = () =>
@@ -530,6 +602,7 @@ export const createTransfersStore = (deps: StoreDeps) =>
     return {
       tasks,
       activeCount,
+      mediaPending,
       failedUnseenCount,
       loaded,
       history,

@@ -8,7 +8,7 @@ import { chromium } from "playwright"
 import { SourceMapConsumer } from "source-map"
 import fs from "node:fs"
 import path from "node:path"
-import { alive, log, MOUNT, OL, olGet, olPost, row, seed, selectRows, tr } from "./lib.mjs"
+import { alive, log, MOUNT, OL, olGet, olPost, row, seed, selectRows, tr, UNREACHABLE_IMAGES } from "./lib.mjs"
 import { layoutChecks } from "./checks.mjs"
 
 const out = process.argv[2]
@@ -3790,6 +3790,198 @@ await spec("leftover-sticky-gap", { width: 390, height: 844 }, async (env) => {
   c.done()
 })
 
+// ---- new files reach the video library without a full scan
+// (docs/PLAN_MEDIA_INCREMENTAL_SCAN_1129.md). A library of its own, so 媒体库,
+// which other specs count, stays as it is.
+//
+// The frontend ships before the backend (cfscan and tx run a new frontend on
+// the old backend for a while), so what the backend can do is read from the
+// backend: it has the incremental scan when it has its setting. A run with a
+// backend built from source (OPENLIST_SRC) is a run of that change and must
+// find it; a run on an image without it checks that nothing of it shows.
+const scanSupported = await olGet("/api/admin/setting/get?key=media_scan_on_download", token).then(
+  () => true,
+  () => false,
+)
+log("backend incremental media scan:", scanSupported ? "yes" : "no", process.env.OPENLIST_SRC ? "(built from source)" : "(the image's own)")
+/** A spec of the incremental scan itself: it needs the backend's. */
+const needsScan = (c) => {
+  if (scanSupported) return true
+  c("the backend has the incremental scan", !process.env.OPENLIST_SRC, "a backend built from source has no media_scan_on_download")
+  log("  the backend has no incremental scan: this spec has nothing to look at")
+  return false
+}
+const SCAN_LIB = `${MOUNT}/下载库`
+const DL_WORK = "新下载的影片 (2026)"
+const PUT_WORK = "放进来的影片 (2025)"
+const scanLibReady = (async () => {
+  if (only && !only.test("media-scan")) return
+  await removeAll(MOUNT, ["下载库"])
+  // the download goes into a folder of its own, a work of the library
+  await olPost("/api/fs/mkdir", { path: `${SCAN_LIB}/${DL_WORK}` }, token)
+  const paths = await olGet("/api/admin/media/scan_paths?media_type=video", token).catch(() => [])
+  if (!(paths ?? []).some((p) => p.path === SCAN_LIB))
+    await olPost("/api/admin/media/scan_paths/create", { media_type: "video", name: "下载库", path: SCAN_LIB, path_merge: true, enable_scrape: false }, token)
+})()
+// every media-scan toast the page shows, with its kind and text
+const scanToastProbe = () => {
+  const seen = (window.__scanToasts = [])
+  new MutationObserver(() => {
+    for (const el of document.querySelectorAll("[data-media-scan-toast]")) {
+      const k = el.getAttribute("data-media-scan-toast") + " " + el.textContent
+      if (!seen.includes(k)) seen.push(k)
+    }
+  }).observe(document, { childList: true, subtree: true, characterData: true })
+}
+const scanToasts = (page) => page.evaluate(() => window.__scanToasts ?? []).catch(() => [])
+/** The outcome toast of a scan (added, or added but not recognized), with the title in it. */
+const outcomeToast = (page, title, timeout) =>
+  page
+    .locator('[data-media-scan-toast="added"], [data-media-scan-toast="unrecognized"]', { hasText: title })
+    .first()
+    .waitFor({ timeout })
+    .then(() => true, () => false)
+const workAt = (p) => olGet(`/api/fs/media/by_path?path=${encodeURIComponent(p)}`, token).then((w) => w, () => null)
+const libraryWorks = () =>
+  olGet(`/api/fs/media/list?media_type=video&path=${encodeURIComponent(SCAN_LIB)}&page=1&page_size=200`, token).then(
+    (d) => (d.content ?? []).map((w) => w.path),
+    () => null,
+  )
+
+// An offline download into a library folder, through the dialog: when it is
+// over its work is in the library (no scan started by hand), a toast says so
+// and opens the work, the task card says so, and the library page lists it.
+await spec("media-scan-download", { video: true, init: scanToastProbe }, async (env) => {
+  const { page } = env
+  const c = checker(env)
+  if (!needsScan(c)) return c.done()
+  await scanLibReady
+  c("the work is not in the library before the download", !(await workAt(`${SCAN_LIB}/${DL_WORK}`)))
+  // the container downloads a video from itself, by the signed link
+  const src = await olPost("/api/fs/get", { path: `${VDIR}/${V1}` }, token)
+  await go(page, `${SCAN_LIB}/${DL_WORK}`, 1500)
+  await page.locator("[data-files-new]").click()
+  await page.locator('[role="menuitem"][data-action="offline_download"]').click()
+  const dialog = page.locator('[role="dialog"]')
+  await dialog.locator("textarea").first().fill(src.raw_url)
+  const tools = await olGet(`/api/public/offline_download_tools?path=${encodeURIComponent(`${SCAN_LIB}/${DL_WORK}`)}`, token)
+  const triggers = dialog.locator('button[aria-haspopup="listbox"]')
+  for (let i = 0; i < (await triggers.count()); i++) {
+    const text = ((await triggers.nth(i).textContent()) ?? "").trim()
+    if (!tools.includes(text)) continue
+    if (text !== "SimpleHttp") {
+      await triggers.nth(i).click()
+      await page.getByRole("option", { name: "SimpleHttp", exact: true }).click()
+    }
+    break
+  }
+  await dialog.getByRole("button", { name: tr("home.toolbar.offline_download_enhanced.start_download") }).click()
+  const told = await outcomeToast(page, "新下载的影片", 150000)
+  c("a toast says the download was added to the media library", told, await scanToasts(page))
+  c("the work is in the library", !!(await workAt(`${SCAN_LIB}/${DL_WORK}`)))
+  const tasks = await olGet("/api/task/offline_download/done", token).catch(() => [])
+  const mine = (tasks ?? []).find((t) => (t.name ?? "").includes(DL_WORK))
+  const scan = mine?.media_scan
+  c(
+    "the download's own scan added it",
+    scan?.state === "done" && (scan.items ?? []).some((i) => i.path === `${SCAN_LIB}/${DL_WORK}`),
+    scan ?? "no media_scan on the task",
+  )
+  if (told) {
+    const toastBox = page.locator("li", { has: page.locator("[data-media-scan-toast]", { hasText: "新下载的影片" }) }).last()
+    await toastBox.getByRole("button", { name: /^(Open|Correct)$/ }).click()
+    await page.waitForTimeout(1500)
+    c("the toast's button opens the work", pathOf(page) === `${SCAN_LIB}/${DL_WORK}`, pathOf(page))
+  }
+  await go(page, "/@transfers", 2500)
+  // a finished task is under Done, folded by default
+  await page.locator('[data-testid="section-done"] button[aria-expanded]').first().click()
+  const line = page.locator('[data-testid="task-media"]', { hasText: "新下载的影片" }).first()
+  c("the task card says it was added", await line.waitFor({ timeout: 15000 }).then(() => true, () => false))
+  await go(page, "/@media/video", 2500)
+  c("the video library lists the work", await page.getByText("新下载的影片").first().waitFor({ timeout: 15000 }).then(() => true, () => false))
+  c("the library page says how new files get in", await seen(page, "[data-media-scan-hint]", 5000))
+  c.done()
+})
+
+// Files put into a library another way (here: written through the API) are
+// not added by themselves; "Scan this folder" in More adds them, says so while
+// it works and when it is done, and removes nothing. Only an admin in a
+// library folder is offered it.
+await spec("media-scan-folder", { video: true, init: scanToastProbe }, async (env) => {
+  const { page } = env
+  const c = checker(env)
+  if (!needsScan(c)) return c.done()
+  await scanLibReady
+  const src = await olPost("/api/fs/get", { path: `${VDIR}/${V1}` }, token)
+  const bytes = await fetch(src.raw_url, { headers: { Authorization: token } }).then((r) => r.arrayBuffer())
+  await olPost("/api/fs/mkdir", { path: `${SCAN_LIB}/${PUT_WORK}` }, token)
+  const put = await fetch(OL + "/api/fs/put", {
+    method: "PUT",
+    headers: { Authorization: token, "File-Path": encodeURIComponent(`${SCAN_LIB}/${PUT_WORK}/${PUT_WORK}.mp4`), "Content-Type": "application/octet-stream" },
+    body: bytes,
+  }).then((r) => r.json())
+  if (put.code !== 200) throw new Error(`put: ${put.message}`)
+  await sleep(1500)
+  c("a file written another way is not in the library by itself", !(await workAt(`${SCAN_LIB}/${PUT_WORK}`)))
+  const before = await libraryWorks()
+
+  await go(page, `${MOUNT}/文档`, 1500)
+  await page.locator("[data-files-more]").click()
+  await page.locator('[role="menu"]').first().waitFor()
+  c("outside a library there is no Scan this folder", (await page.locator("[data-media-scan-folder]").count()) === 0)
+  await page.keyboard.press("Escape")
+
+  await go(page, SCAN_LIB, 2000)
+  await page.locator("[data-files-more]").click()
+  const entry = page.locator("[data-media-scan-folder]")
+  const offered = await entry.waitFor({ timeout: 8000 }).then(() => true, () => false)
+  c("in a library, More has Scan this folder", offered)
+  if (offered) await entry.click()
+  const told = await outcomeToast(page, "放进来的影片", 60000)
+  const toasts = await scanToasts(page)
+  c("it says it is adding, then what it added", told && toasts.some((k) => k.startsWith("adding")), toasts)
+  c("the work is in the library", !!(await workAt(`${SCAN_LIB}/${PUT_WORK}`)))
+  const after = (await libraryWorks()) ?? []
+  c("the works that were there are still there", !!before && before.every((p) => after.includes(p)), { before, after })
+  c.done()
+})
+
+// A backend without the incremental scan (the released one, until it is
+// promoted): nothing of it shows. No "Scan this folder" in a library, no line
+// on how downloads get in (they do not), and asking the backend what it can do
+// shows no error, neither a toast nor in the console.
+await spec("media-scan-old-backend", {}, async (env) => {
+  const { page } = env
+  const c = checker(env)
+  if (scanSupported) {
+    log("  the backend has the incremental scan: media-scan-download and media-scan-folder look at it")
+    return c.done()
+  }
+  const consoleErrors = []
+  // the seeded work whose images are on an unreachable host fails them on purpose (lib.mjs)
+  page.on("console", (m) => {
+    if (m.type() === "error" && !UNREACHABLE_IMAGES.includes(m.location()?.url)) consoleErrors.push(m.text().slice(0, 200))
+  })
+  await go(page, `${MOUNT}/媒体库`, 2000)
+  await page.locator("[data-files-more]").click()
+  await page.locator('[role="menu"]').first().waitFor()
+  c("a library folder's More has no Scan this folder", (await page.locator("[data-media-scan-folder]").count()) === 0)
+  await page.keyboard.press("Escape")
+  // a search that finds nothing: where the line is said
+  await go(page, "/@media/video", 2500)
+  await page.locator('input[type="search"]').first().fill("zzz-没有这部片-zzz")
+  await page.locator('[data-state="empty"]').first().waitFor({ timeout: 8000 }).catch(() => {})
+  await page.waitForTimeout(800)
+  c("the library page has no line about downloads", (await page.locator("[data-media-scan-hint]").count()) === 0)
+  await go(page, "/@transfers", 2000)
+  c("the task cards have no media line", (await page.locator('[data-testid="task-media"]').count()) === 0)
+  const errorToasts = await page.locator('[data-toast-kind="error"]').allTextContents()
+  c("no error toast", errorToasts.length === 0, errorToasts)
+  c("no console error", consoleErrors.length === 0, consoleErrors)
+  c("no page error", env.errors.length === 0, env.errors)
+  c.done()
+})
 fs.writeFileSync(path.join(out, "bugs.json"), JSON.stringify(results, null, 1))
 await browser.close()
 await chromeBrowser?.close()

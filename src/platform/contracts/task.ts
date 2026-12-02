@@ -234,7 +234,47 @@ export interface UnifiedTask {
    * whose progress has not moved for STALE_MS. Not sent by any backend.
    */
   stale?: boolean
+  /**
+   * An offline download whose files landed in a video library: the scan that
+   * adds them to it (backend TaskInfo.media_scan).
+   */
+  mediaScan?: MediaScanJob
   version: number
   correlationId: string
   legacy: LegacyInfo
 }
+
+/** A work a media scan added or changed (backend model.MediaScanJobItem). */
+export interface MediaScanItem {
+  id: number
+  /** Path of the work's folder or file, as the server stores it. */
+  path: string
+  title: string
+  is_folder: boolean
+  /** False: the work still needs a look (the editor's "pending"). */
+  recognized: boolean
+}
+
+export type MediaScanState =
+  "queued" | "running" | "waiting" | "done" | "failed"
+
+/**
+ * An incremental scan of one folder of a video library: the target of a
+ * finished offline download, or "Scan this folder" (backend model.MediaScanJob).
+ */
+export interface MediaScanJob {
+  id: string
+  media_type: string
+  path: string
+  state: MediaScanState
+  attempt: number
+  items: MediaScanItem[] | null
+  error?: string
+  created_at: string
+  ended_at?: string
+}
+
+/** The scan has not ended yet (it may wait to look again). */
+export const mediaScanPending = (j: MediaScanJob | undefined): boolean =>
+  !!j &&
+  (j.state === "queued" || j.state === "running" || j.state === "waiting")

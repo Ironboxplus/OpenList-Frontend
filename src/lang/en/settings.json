@@ -119,6 +119,8 @@
   "media_store_thumbnail-tips": "Generate and store thumbnails while scraping; when off, the original file path is used as the cover.",
   "media_strm_on_scan": "Generate STRM after scan",
   "media_strm_on_scan-tips": "Automatically write .strm files for scraped media items after a scan.",
+  "media_scan_on_download": "Add downloads to the media library",
+  "media_scan_on_download-tips": "When an offline download finishes in a video library folder, only what it added is scanned and added to the library. Nothing is removed.",
   "media_strm_overwrite": "Overwrite existing STRM files",
   "media_strm_overwrite-tips": "Overwrite existing .strm files with the same name.",
   "media_strm_path": "STRM output directory",
