@@ -2673,7 +2673,7 @@ const namesakeReady = (async () => {
   const src = await olPost("/api/fs/get", { path: `${VDIR}/${V1}` }, token)
   const bytes = await fetch(src.raw_url, { headers: { Authorization: token } }).then((r) => r.arrayBuffer())
   for (const dir of NAMESAKE_DIRS) {
-    await removeAll(dir, [NAMESAKE])
+    await olPost("/api/fs/remove", { dir, names: [NAMESAKE] }, token).catch(() => {})
     await olPost("/api/fs/mkdir", { path: `${dir}/${NAMESAKE}` }, token)
     const put = await fetch(OL + "/api/fs/put", {
       method: "PUT",
