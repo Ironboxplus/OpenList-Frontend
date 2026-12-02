@@ -52,6 +52,10 @@ on:
         description: "Old-code run: build src/ and the dependencies of this commit, with the specs of the checked-out ref"
         required: false
         default: ""
+      openlist_src:
+        description: "Run the backend of this Ironboxplus/OpenList commit: built here and run in the image in place of the image's own binary (empty: the image's own)"
+        required: false
+        default: ""
 
 permissions:
   contents: read
@@ -123,6 +127,53 @@ jobs:
           pnpm install --frozen-lockfile
           pnpm build --sourcemap
 
+      # A backend change is shot before any image of it exists: the binary of
+      # the commit is built here and mounted over the image's own (the image
+      # keeps its runtime, ffmpeg and paths). Cached by the commit it is.
+      - name: Backend source
+        if: inputs.openlist_src != ''
+        uses: actions/checkout@v7
+        with:
+          repository: Ironboxplus/OpenList
+          ref: ${{ inputs.openlist_src }}
+          path: op-src
+
+      - name: Backend commit
+        id: opsha
+        if: inputs.openlist_src != ''
+        run: echo "sha=$(git -C op-src rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Backend binary cache
+        id: opbin
+        if: inputs.openlist_src != ''
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ runner.temp }}/openlist-bin
+          key: ui-openlist-bin-v1-${{ steps.opsha.outputs.sha }}
+
+      - uses: actions/setup-go@v5
+        if: inputs.openlist_src != '' && steps.opbin.outputs.cache-hit != 'true'
+        with:
+          go-version-file: op-src/go.mod
+          cache-dependency-path: op-src/go.sum
+
+      # as the image's own build (OP build.sh, docker target) but without cgo:
+      # the default sqlite driver is the pure-Go one (glebarez), so the static
+      # binary runs on the image's musl
+      - name: Build backend
+        id: opbuild
+        if: inputs.openlist_src != '' && steps.opbin.outputs.cache-hit != 'true'
+        working-directory: op-src
+        env:
+          CGO_ENABLED: "0"
+          GOPROXY: "https://proxy.golang.org|https://goproxy.cn|direct"
+        run: |
+          mkdir -p public/dist "$RUNNER_TEMP/openlist-bin"
+          [ -e public/dist/index.html ] || echo '<!doctype html>' > public/dist/index.html
+          c=$(git rev-parse --short HEAD)
+          go build -tags=jsoniter -o "$RUNNER_TEMP/openlist-bin/openlist" -ldflags "-s -w -X 'github.com/OpenListTeam/OpenList/v4/internal/conf.GitCommit=$c' -X 'github.com/OpenListTeam/OpenList/v4/internal/conf.Version=ui-compare'" .
+          chmod 755 "$RUNNER_TEMP/openlist-bin/openlist"
+
       - name: Sample files (cached by the script's hash)
         id: samples
         uses: actions/cache/restore@v6
@@ -158,7 +209,16 @@ jobs:
           fi
           AUDIT_MOUNT=""
           [ -n "$SAMPLES_AUDIT" ] && AUDIT_MOUNT="-v $SAMPLES_AUDIT:/samples-audit"
-          docker run -d --name openlist -p 5244:5244 -e FRONTEND_SOURCE=embedded -v "$RUNNER_TEMP/oldata:/opt/openlist/data" -v "$SAMPLES:/samples" $AUDIT_MOUNT $DIST_MOUNT "${{ inputs.openlist_image || 'ghcr.io/ironboxplus/openlist-ffmpeg:front-rolling' }}"
+          BIN_MOUNT=""
+          [ -x "$RUNNER_TEMP/openlist-bin/openlist" ] && BIN_MOUNT="-v $RUNNER_TEMP/openlist-bin/openlist:/opt/openlist/openlist:ro"
+          IMAGE="${{ inputs.openlist_image || 'ghcr.io/ironboxplus/openlist-ffmpeg:front-rolling' }}"
+          docker pull -q "$IMAGE"
+          docker run -d --name openlist -p 5244:5244 -e FRONTEND_SOURCE=embedded -v "$RUNNER_TEMP/oldata:/opt/openlist/data" -v "$SAMPLES:/samples" $AUDIT_MOUNT $DIST_MOUNT $BIN_MOUNT "$IMAGE"
+          # what ran: the image by its digest, the backend by its commit
+          {
+            echo "OpenList image: $(docker image inspect --format '{{index .RepoDigests 0}}' "$IMAGE")"
+            echo "Backend: $([ -n "$BIN_MOUNT" ] && echo "built from ${{ steps.opsha.outputs.sha }}" || echo "the image's own")"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
           PORTS=5244; [ "$COMPARE" = true ] && PORTS="5212 5244"
           for p in $PORTS; do
             for i in $(seq 1 90); do curl -fsS -o /dev/null "http://127.0.0.1:$p/" && break; sleep 2; done
@@ -233,6 +293,12 @@ jobs:
           path: ${{ steps.store.outputs.path }}
           key: ui-pnpm-store-${{ hashFiles('pnpm-lock.yaml') }}
           restore-keys: ui-pnpm-store-
+      - name: Save Backend binary cache
+        if: ${{ !cancelled() && steps.opbuild.outcome == 'success' }}
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ runner.temp }}/openlist-bin
+          key: ui-openlist-bin-v1-${{ steps.opsha.outputs.sha }}
       - name: Save Sample files (cached by the script's hash)
         if: ${{ !cancelled() && steps.samples.outputs.cache-hit != 'true' && steps.make.outcome == 'success' }}
         uses: actions/cache/save@v6
