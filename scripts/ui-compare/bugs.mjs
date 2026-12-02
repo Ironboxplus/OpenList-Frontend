@@ -2699,6 +2699,8 @@ const namesakeReady = (async () => {
 for (const dir of NAMESAKE_DIRS) {
   const folder = `${dir}/${NAMESAKE}`
   const kind = dir.endsWith("库") ? "library" : "plain"
+  // a library lists its works by title: the folder name parsed (示例影片, 2026)
+  const card = kind === "library" ? "示例影片 2026" : NAMESAKE
   await spec(`namesake-folder-${kind}`, { chrome: true, init: [viewerProbe, loopProbe] }, async (env) => {
     const { page } = env
     const c = checker(env)
@@ -2733,7 +2735,7 @@ for (const dir of NAMESAKE_DIRS) {
     await go(page, dir, 1200)
     // in its parent's menus it is a folder: nothing to open it with, and its
     // download is the package of a folder
-    await item(page, NAMESAKE).click({ button: "right" })
+    await item(page, card).click({ button: "right" })
     await page.locator('[role="menu"]').first().waitFor({ timeout: 3000 }).catch(() => {})
     c("its menu is a folder's: no Open with", (await page.locator('[role="menu"] [data-action="open_with"]').count()) === 0)
     await page.locator('[role="menu"] [data-action="download"]').first().click({ timeout: 3000 }).catch(() => {})
@@ -2741,7 +2743,7 @@ for (const dir of NAMESAKE_DIRS) {
     await page.getByRole("button", { name: tr("global.cancel") }).last().click({ timeout: 2000 }).catch(() => {})
     await page.keyboard.press("Escape")
     await page.locator('[data-action="cancel_select"]').click({ timeout: 2000 }).catch(() => {})
-    await openRow(page, NAMESAKE)
+    await openRow(page, card)
     const t0 = { ...calls }
     await stays("from its parent")
     c("from its parent: one listing of it, no request after another", calls.list - t0.list <= 2 && calls.get - t0.get <= 2, { ...calls, from: t0 })
