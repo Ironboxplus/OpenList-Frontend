@@ -6,18 +6,6 @@
     "set": "Set as video library",
     "unset": "Remove video library"
   },
-  "scan": {
-    "folder": "Scan this folder",
-    "adding": "Adding to the media library…",
-    "added": "Added: {{title}}",
-    "added_more": "Added: {{title}} and {{count}} more",
-    "unrecognized": "In the library, not recognized: {{title}}",
-    "nothing_new": "Nothing new for the media library here",
-    "failed": "Could not add to the media library: {{error}}",
-    "open": "Open",
-    "correct": "Correct",
-    "hint": "New downloads that land in a library folder are added by themselves. For files added another way, open their folder and choose “Scan this folder” in More."
-  },
   "kind": {
     "movie": "Movie",
     "tv": "TV series",

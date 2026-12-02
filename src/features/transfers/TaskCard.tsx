@@ -22,7 +22,6 @@ import type { OpenTarget } from "../files/tasks-for-path"
 import { ConfirmDeleteDialog } from "./ConfirmDeleteDialog"
 import { OpenFolderButtons } from "./OpenFolderButtons"
 import { formatBytes, formatEta } from "./format"
-import { MediaScanLine } from "./MediaScanLine"
 import { StaleBadge, StateBadge } from "./StateBadge"
 import { TaskTitle } from "./TaskTitle"
 
@@ -200,10 +199,6 @@ export const TaskCard = (props: TaskCardProps) => {
           <p class="text-xs text-muted-foreground" data-testid="task-meta">
             {metaParts().join(" · ")}
           </p>
-        </Show>
-
-        <Show when={props.task.mediaScan}>
-          {(job) => <MediaScanLine job={job()} />}
         </Show>
 
         <Show when={!props.compact && sync()}>

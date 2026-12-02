@@ -1,5 +1,5 @@
 // The app-wide transfers store instance, wired to the real HTTP API.
-import { mediaScanPending, type UnifiedTask } from "~/platform/contracts/task"
+import type { UnifiedTask } from "~/platform/contracts/task"
 import { me } from "~/store/user"
 import { UserMethods } from "~/types"
 import { bus } from "~/utils/bus"
@@ -22,12 +22,6 @@ export const onTaskSucceeded = (cb: (task: UnifiedTask) => void) => {
 export const transfers = createTransfersStore({
   onSucceeded: (task) => succeededListeners.forEach((cb) => cb(task)),
   onFailed: (task) => recordError(taskFailureInput(task)),
-  // a finished download's files being added to the video library they landed in
-  onMediaScan: (task) => {
-    const job = task.mediaScan
-    if (job)
-      void import("../media/scan-notice").then((m) => m.tellMediaScan(job))
-  },
   fetchTache: api.fetchTache,
   postTache: api.postTache,
   fetchSyncList: api.fetchSyncList,
@@ -63,15 +57,3 @@ export const announceTasks = (type: TacheType, responseData: unknown) => {
   if (ids.length > 0) bus.emit("tasks:created", ids)
   else bus.emit("tasks:refresh")
 }
-
-/** How long after its scan a download still counts as just added to the media library. */
-const JUST_ADDED_MS = 10 * 60 * 1000
-
-/** A download is being added to the media library, or was a moment ago. */
-export const downloadsJustScanned = () =>
-  transfers.tasks().some((t) => {
-    const job = t.mediaScan
-    if (!job) return false
-    if (mediaScanPending(job)) return true
-    return Date.now() - Date.parse(job.ended_at ?? "") < JUST_ADDED_MS
-  })

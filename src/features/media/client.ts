@@ -5,7 +5,6 @@ import {
   legacyCode,
   type ApiResult,
 } from "~/platform/api/client"
-import type { MediaScanJob } from "~/platform/contracts/task"
 import { me } from "~/store"
 import type { MediaItem as ApiItem, MediaScanPath } from "~/types"
 import {
@@ -248,22 +247,5 @@ export const unmarkLibrary = async (
     apiPost("/admin/media/scan_paths/delete", { params: { id: found.id } }),
   )
 }
-
-/**
- * "Scan this folder": an incremental scan of a folder of a video library (what
- * is new there is added, nothing is removed). Answers with the job.
- */
-export const startFolderScan = (path: string) =>
-  wrap<MediaScanJob>(
-    apiPost("/admin/media/scan/path", {
-      body: { path: absoluteOf(path, me()?.base_path) },
-    }),
-  )
-
-/** The incremental scans of the video libraries, newest first. */
-export const mediaScanJobs = () =>
-  wrap<{ jobs?: MediaScanJob[] | null }>(
-    apiGet("/admin/media/scan/progress", { params: { media_type: "video" } }),
-  )
 
 export type { MediaCandidate }

@@ -44,16 +44,6 @@ export const isLibrary = (): boolean => {
   return path !== undefined && isLibraryPath(path)
 }
 
-/** The current folder is a video library or a folder inside one. */
-export const inLibrary = (): boolean => {
-  const path = mediaPath()
-  if (path === undefined) return false
-  const p = normPath(path)
-  return (mediaFs()?.libraries ?? []).some(
-    (l) => l === "/" || p === l || p.startsWith(l + "/"),
-  )
-}
-
 /** Library numbers for the TopBar: sub-folders in total, and how many are identified. */
 export const libraryCounts = () => ({
   total: objStore.objs.filter((o) => o.is_dir).length,

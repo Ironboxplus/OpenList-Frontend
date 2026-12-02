@@ -54,7 +54,6 @@ import {
   TbStarFilled,
 } from "solid-icons/tb"
 import { MediaItemDetail } from "./MediaItemDetail"
-import { downloadsJustScanned } from "~/features/transfers/service"
 
 interface MediaBrowserProps {
   mediaType: MediaType
@@ -517,20 +516,6 @@ export const MediaBrowser = (props: MediaBrowserProps) => {
             }}
           />
         </div>
-      </Show>
-
-      {/* how new files get into a video library: said on an empty library and
-          right after a download was added to it */}
-      <Show
-        when={
-          props.mediaType === "video" &&
-          !mediaData.loading &&
-          (items().length === 0 || downloadsJustScanned())
-        }
-      >
-        <p data-media-scan-hint class="mb-3 mt-0 text-sm text-muted-foreground">
-          {t("media.scan.hint")}
-        </p>
       </Show>
 
       {/* 内容区域 */}

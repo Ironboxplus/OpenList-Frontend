@@ -1,11 +1,10 @@
-import { TbBooks, TbRefreshDot } from "solid-icons/tb"
+import { TbBooks } from "solid-icons/tb"
 import { Show } from "solid-js"
 import { DropdownMenuItem } from "~/components/ui/dropdown-menu"
 import { useRouter, useT } from "~/hooks"
 import { me } from "~/store"
 import { UserMethods } from "~/types"
 import {
-  inLibrary,
   isLibrary,
   libraryCounts,
   mediaReady,
@@ -25,32 +24,6 @@ export const LibraryMenuItem = () => {
       >
         <TbBooks class="size-4" />
         {isLibrary() ? t("media.library.unset") : t("media.library.set")}
-      </DropdownMenuItem>
-    </Show>
-  )
-}
-
-/**
- * Admin, in a video library or a folder of one: add what is new here to the
- * library (files that came another way than a download through OpenList).
- */
-export const ScanFolderMenuItem = () => {
-  const t = useT()
-  const { pathname } = useRouter()
-  return (
-    <Show when={UserMethods.is_admin(me()) && mediaReady() && inLibrary()}>
-      <DropdownMenuItem
-        data-media-scan-folder
-        onSelect={() => {
-          const path = pathname()
-          void import("../media/scan-notice").then((m) =>
-            m.scanThisFolder(path),
-          )
-        }}
-        class="gap-2"
-      >
-        <TbRefreshDot class="size-4" />
-        {t("media.scan.folder")}
       </DropdownMenuItem>
     </Show>
   )
