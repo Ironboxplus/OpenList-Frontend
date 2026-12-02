@@ -1456,17 +1456,33 @@ const overlayProbe = () => {
     // sampled for 400 frames after it appears and after each open or close
     let budget = 400
     let running = false
+    // A height run on Motion's JS clock is written in Motion's frame callback,
+    // which comes after this one once both run every frame: read here it is
+    // the frame before's (kept as the sixth field, to show it). The
+    // ResizeObserver reports after every frame callback and the layout,
+    // before the paint, and puts this frame's height in this frame's entry.
+    let current = null
+    new ResizeObserver(() => {
+      if (current && el.isConnected) current[3] = +el.getBoundingClientRect().height.toFixed(2)
+    }).observe(el, { box: "border-box" })
     const frame = () => {
       if (!el.isConnected) {
         if (r.removedAt === null) r.removedAt = performance.now()
         running = false
+        current = null
         return
       }
       const cs = getComputedStyle(el)
-      r.frames.push([Math.round(performance.now() - r.t0), +(+cs.opacity).toFixed(3), cs.transform, +el.getBoundingClientRect().height.toFixed(2), el.hasAttribute("data-closed")])
+      const h = +el.getBoundingClientRect().height.toFixed(2)
+      current = [Math.round(performance.now() - r.t0), +(+cs.opacity).toFixed(3), cs.transform, h, el.hasAttribute("data-closed"), h]
+      r.frames.push(current)
       grab()
       if (--budget > 0) requestAnimationFrame(frame)
-      else running = false
+      else {
+        running = false
+        // after this frame's report: the next frame's callbacks come first
+        requestAnimationFrame(() => running || (current = null))
+      }
     }
     const sample = () => {
       budget = 400
@@ -1701,6 +1717,11 @@ await spec("motion-collapsible", { init: overlayProbe, video: true }, async (env
   const fadeOut = rec?.anims.find((a) => a.phase === "exit" && a.target === "child" && a.props.includes("opacity"))
   env.report = { ...(env.report ?? {}), collapsible: { enterHeight: enter, exitHeight: exit, fadeIn: fadeIn?.duration ?? null, fadeOut: fadeOut?.duration ?? null } }
   log("motion collapsible", JSON.stringify({ marks, enter, exit, anims: rec?.anims, hidden }))
+  // the same runs on the height read in the probe's frame callback (until 12-03)
+  if (rec) {
+    const cb = rec.frames.map((f) => [f[0], f[1], f[2], f[5], f[4]])
+    log("collapsible at the frame's end vs read in the probe's callback", JSON.stringify({ enter: enter && { ran: enter.ran, moved: enter.moved, frame: enter.frame, lead: enter.lead }, callback: opened && closed ? heightRun(cb, opened[0], closed[0]) : null }))
+  }
   const bad = []
   // the height runs on Motion's JS clock: measured by frame (heightRun)
   for (const [name, run] of [["opening", enter], ["folding", exit]])
@@ -2148,18 +2169,41 @@ const viewerProbe = () => {
     }
     const d = document.querySelector('[data-testid="dock"]')
     const now = Math.round(performance.now())
+    // the frame's time, on the page's clock as the specs' marks around a run
+    // are, and the frame before, where it still rested (CI frames 20-45ms apart)
+    tick = [now, prev]
+    if (d && d !== observed) {
+      observed?.isConnected && ro.unobserve(observed)
+      observed = d
+      ro.observe(d, { box: "border-box" })
+    }
     if (d) {
-      // to the hundredth (as overlayProbe): whole pixels hide the slow end of
-      // a decelerating run, and with it when the run ended
+      // what this callback reads is the height of the frame before when
+      // Motion's callback comes after it in the frame, which it does once the
+      // probe is running (rAF callbacks run in the order they were asked for):
+      // kept to show it, the runs are measured on `heights`
       const h = +d.getBoundingClientRect().height.toFixed(2)
-      const last = v.heights[v.heights.length - 1]
-      // on the page's clock, as the specs' marks around a run are; with the
-      // frame before, where it still rested (CI frames are 20-45ms apart)
-      if (!last || last[1] !== h) v.heights.push([now, h, prev])
+      const last = v.rafHeights[v.rafHeights.length - 1]
+      if (!last || last[1] !== h) v.rafHeights.push([now, h, prev])
     }
     prev = now
     requestAnimationFrame(frame)
   }
+  // The dock's height runs on Motion's JS clock, written in Motion's frame
+  // callback. A ResizeObserver reports after every frame callback and the
+  // layout, before the paint: the height this frame shows, paired with this
+  // frame's time, whichever callback ran first.
+  v.rafHeights = []
+  let tick = [Math.round(performance.now()), Math.round(performance.now())]
+  let observed
+  const ro = new ResizeObserver(() => {
+    if (!observed?.isConnected) return
+    // to the hundredth (as overlayProbe): whole pixels hide the slow end of
+    // a decelerating run, and with it when the run ended
+    const h = +observed.getBoundingClientRect().height.toFixed(2)
+    const last = v.heights[v.heights.length - 1]
+    if (!last || last[1] !== h) v.heights.push([tick[0], h, tick[1]])
+  })
   let prev = Math.round(performance.now())
   requestAnimationFrame(frame)
 }
@@ -2394,6 +2438,10 @@ await spec("viewer-dock", { chrome: true, init: [viewerProbe, listLayout], video
     await heightAtRest(page)
     runs.close.push(dockRun(await page.evaluate(() => window.__viewer.heights), c0, Infinity))
   }
+  // the first close as read in the probe's own frame callback (how it was read
+  // until 12-03) next to the frame's end: the evidence of what moved
+  const rafRuns = await page.evaluate(() => window.__viewer.rafHeights)
+  log("dock close at the frame's end vs read in the probe's callback", JSON.stringify({ end: runs.close[0], callback: dockRun(rafRuns, t2, Infinity) }))
   const pinned = (list) => list.find(runWidthOk) ?? list.at(-1)
   const open = pinned(runs.open)
   const closed = pinned(runs.close)
@@ -2629,6 +2677,118 @@ await spec("viewer-unknown", { init: viewerProbe }, async (env) => {
   c.done()
 })
 
+// The measure of the height runs (dockRun, heightRun, ranFor) on runs of a
+// known length: a height animated as Motion animates one (its value from
+// performance.now() minus its start, in a frame callback asked for after the
+// probe's; the start moved to the first frame when that comes over 40ms late,
+// motion-dom resolve-start-time), on a starved page (each frame held 8-30ms
+// past its callbacks, so frames are 25-45ms apart as on a busy runner). The
+// right length passes every time and twice the length fails every time, read
+// by the same probes the dock and collapsible specs read.
+await spec("motion-measure-selftest", {}, async (env) => {
+  const { page } = env
+  const c = checker(env)
+  await page.goto("about:blank")
+  await page.evaluate(viewerProbe)
+  await page.evaluate(overlayProbe)
+  await page.evaluate(() => {
+    const box = (attrs, h) => {
+      const el = document.createElement("div")
+      for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v)
+      el.style.cssText = `height:${h}px;width:200px;overflow:hidden`
+      document.body.append(el)
+      return el
+    }
+    box({ "data-testid": "dock" }, 690.5)
+    box({ "data-motion": "selftest", "data-closed": "" }, 0)
+    const bezier = (x1, y1, x2, y2) => {
+      const b = (t, a, c) => 3 * a * t * (1 - t) ** 2 + 3 * c * t * t * (1 - t) + t ** 3
+      return (x) => {
+        let lo = 0
+        let hi = 1
+        for (let i = 0; i < 40; i++) {
+          const m = (lo + hi) / 2
+          if (b(m, x1, x2) < x) lo = m
+          else hi = m
+        }
+        return b(lo, y1, y2)
+      }
+    }
+    window.__fake = (sel, from, to, ms, curve) =>
+      new Promise((done) => {
+        const el = document.querySelector(sel)
+        const ease = bezier(...curve)
+        let start = performance.now()
+        let first = true
+        let going = true
+        const step = () => {
+          const now = performance.now()
+          if (first && now - start > 40) start = now
+          first = false
+          const p = Math.min(1, (now - start) / ms)
+          el.style.height = `${from + (to - from) * ease(p)}px`
+          if (p < 1) requestAnimationFrame(step)
+          else {
+            going = false
+            done()
+          }
+        }
+        requestAnimationFrame(step)
+        const stall = () => {
+          const end = performance.now() + 8 + Math.random() * 22
+          while (performance.now() < end);
+          if (going) requestAnimationFrame(stall)
+        }
+        requestAnimationFrame(stall)
+      })
+  })
+  const ACC = [0.3, 0, 0.8, 0.15]
+  const DEC = [0.05, 0.7, 0.1, 1]
+  // the dock's close: 690.5 to 0, emphasized-accelerate
+  const close = async (ms) => {
+    await page.evaluate(() => (document.querySelector('[data-testid="dock"]').style.height = "690.5px"))
+    await sleep(300)
+    const t0 = await page.evaluate(() => performance.now())
+    await page.evaluate(([ms, curve]) => window.__fake('[data-testid="dock"]', 690.5, 0, ms, curve), [ms, ACC])
+    await sleep(300)
+    const [end, cb] = await page.evaluate(() => [window.__viewer.heights, window.__viewer.rafHeights])
+    return { end: dockRun(end, t0, Infinity), callback: dockRun(cb, t0, Infinity) }
+  }
+  // the collapsible's opening: 0 to 74, emphasized-decelerate, from its mark
+  const open = async (ms) => {
+    await page.evaluate(() => {
+      const el = document.querySelector('[data-motion="selftest"]')
+      el.removeAttribute("data-expanded")
+      el.setAttribute("data-closed", "")
+      el.style.height = "0px"
+    })
+    await sleep(300)
+    await page.evaluate(() => {
+      const el = document.querySelector('[data-motion="selftest"]')
+      el.removeAttribute("data-closed")
+      el.setAttribute("data-expanded", "")
+    })
+    await page.evaluate(([ms, curve]) => window.__fake('[data-motion="selftest"]', 0, 74, ms, curve), [ms, DEC])
+    await sleep(300)
+    const rec = await page.evaluate(() => window.__overlayMotion.find((r) => r.kind === "selftest"))
+    const mark = rec.marks.filter((m) => m[1] === "expanded").pop()[0]
+    const cb = rec.frames.map((f) => [f[0], f[1], f[2], f[5], f[4]])
+    return { end: heightRun(rec.frames, mark, Infinity), callback: heightRun(cb, mark, Infinity) }
+  }
+  const brief = (r) => r && { ran: r.ran, moved: r.moved, frame: r.frame, width: r.ran - r.moved }
+  for (const [what, measure, ms] of [["the dock's close", close, 200], ["the collapsible's opening", open, 220]]) {
+    const right = []
+    const slow = []
+    for (let i = 0; i < 3; i++) right.push(await measure(ms))
+    for (let i = 0; i < 3; i++) slow.push(await measure(2 * ms))
+    log(`selftest ${what}`, JSON.stringify({ right: right.map((r) => ({ end: brief(r.end), callback: brief(r.callback), callbackPasses: ranFor(r.callback, ms) })), slow: slow.map((r) => brief(r.end)) }))
+    c(`${what} of ${ms}ms on a starved page reads ${ms}ms, every time`, right.every((r) => ranFor(r.end, ms)), right.map((r) => r.end))
+    c(`one of ${2 * ms}ms does not read ${ms}ms, every time`, slow.every((r) => !ranFor(r.end, ms)), slow.map((r) => r.end))
+    c(`and reads ${2 * ms}ms`, slow.every((r) => ranFor(r.end, 2 * ms)), slow.map((r) => r.end))
+  }
+  c.done()
+})
+
 // refresh and links to a file: the folder first, then the file over it; closing
 // a file that was linked to replaces its address with the folder's
 await spec("viewer-deep-link", { chrome: true, init: viewerProbe }, async (env) => {
@@ -2679,9 +2839,17 @@ const loopProbe = () => {
   addEventListener("DOMContentLoaded", () => {
     title = document.title
     new MutationObserver((ms) => {
-      p.titles++
       const now = document.title
-      for (const m of ms)
+      for (const m of ms) {
+        // what the loop flickered (12-02: the title went between the folder's
+        // and its parent's) is <title>: every change of it counts, also one
+        // undone in the same task. The shell adds modulepreload links to
+        // <head> when it fetches the sections' chunks once the browser is idle
+        // (features/shell/AppShell.tsx preloadAllSections): no change of the
+        // page, recorded in muts and not counted.
+        const el = m.target.nodeType === 1 ? m.target : m.target.parentElement
+        const isTitle = (n) => n?.nodeType === 1 && n.localName === "title"
+        if (el?.closest?.("title") || [...m.addedNodes, ...m.removedNodes].some(isTitle)) p.titles++
         p.muts.push({
           t: Math.round(performance.now()),
           type: m.type,
@@ -2690,6 +2858,7 @@ const loopProbe = () => {
           removed: [...m.removedNodes].map(desc),
           title: title === now ? undefined : [title, now],
         })
+      }
       title = now
     }).observe(document.head, { subtree: true, childList: true, characterData: true, attributes: true })
   })
