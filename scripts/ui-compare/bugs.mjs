@@ -1649,12 +1649,15 @@ const heightRun = (frames, from, to) => {
   if (startIdx < 1) return null
   const b = runBounds(span.map((f) => f[0]), h, startIdx)
   const t = (i) => span[i][0]
+  // the first frame after `from` (span[0] may be the entry taken at
+  // `from` itself, in the probe's own callback)
+  const firstIdx = span.length > 1 && t(0) - from < 4 ? 1 : 0
   return {
+    // the last resting frame, the first moving one and the height there
     lead: t(startIdx - 1) - from,
-    // the first frame it was seen moving, and the first frame after `from`
-    // (span[0] is the entry taken at `from` itself)
     next: t(startIdx) - from,
-    first: span.length > 1 ? t(1) - from : 0,
+    h1: h[startIdx],
+    first: t(firstIdx) - from,
     ...b,
     frames: span.slice(Math.max(0, startIdx - 2), b.endIdx + 2).map((f) => [f[0] - from, f[3]]),
     from: h[0],
@@ -1699,17 +1702,55 @@ const runBounds = (times, h, startIdx) => {
  * bounds no more than three frames apart (lead, 11-28: a wider bracket checks
  * nothing; 46048158984 read 1093ms for 500).
  */
+/** The motion tokens' curves (MotionTokens curves.emphasizedDecel / Accel). */
+const CURVE = { decel: [0.05, 0.7, 0.1, 1], accel: [0.3, 0, 0.8, 0.15] }
+/** How far into its time a curve is when it is `p` of the way: x for y = p. */
+const timeAt = ([x1, y1, x2, y2], p) => {
+  const b = (t, a, c) => 3 * a * t * (1 - t) ** 2 + 3 * c * t * t * (1 - t) + t ** 3
+  let lo = 0
+  let hi = 1
+  for (let i = 0; i < 50; i++) {
+    const m = (lo + hi) / 2
+    if (b(m, y1, y2) < p) lo = m
+    else hi = m
+  }
+  return b(lo, x1, x2)
+}
 /**
- * A height that waits `ms` before it moves is not seen moving before then on
- * its own clock. Motion counts from the call (at the mark) unless its first
- * frame comes over 40ms after it, when it counts from that frame instead
- * (motion-dom resolve-start-time). Until 12-03 this was "the last resting
- * frame at 24ms or later", a 60fps frame before the lead, read a frame late
- * (the probe read the height before Motion wrote it); at the frame's end, on
- * 18-23ms frames, the last resting frame can be 23ms (46965684173) while the
- * first moving one is past 40.
+ * A run on its own clock. The frames bracket its start between the last
+ * resting frame and the first moving one; when the first frame after the click
+ * comes late (the dock's open: 30-45ms on CI, 46966578031), that bracket holds
+ * the wait for the frame, which is not the run's: Motion's value in a frame is
+ * its curve at (that frame's time - its start). So the height of the first
+ * moving frame says how long it had run then, on the curve of the token and
+ * the length asked for, and the start goes there, inside the frames' bracket.
+ * `ran` is then counted from it; `moved` is the frames' as before. A run of
+ * another length is still read by its frames: twice as long, it reads the
+ * first frame's time as half what it was, which moves the start later by that
+ * half and leaves `moved` long (motion-measure-selftest).
  */
-const leadOk = (run, ms) => !!run && run.next + 2 >= (run.first > 40 ? run.first : 0) + ms
+const onClock = (run, ms, curve) => {
+  if (!run) return run
+  const h0 = run.restH ?? run.from
+  const p = Math.min(1, Math.abs(run.h1 - h0) / Math.max(JITTER, Math.abs(run.to - h0)))
+  const start = Math.min(run.next, Math.max(run.lead, run.next - ms * timeAt(curve, p)))
+  return { ...run, ran: Math.round(run.ran - (start - run.lead)), start: Math.round(start) }
+}
+/**
+ * A height that waits `ms` before it moves starts then on its own clock
+ * (onClock's start), counted from the call (at the mark), or from its first
+ * frame when that comes over 40ms after the call (motion-dom
+ * resolve-start-time): no sooner than that (two ms of rounding) and no later
+ * than a frame after. Until 12-03 this was "the last resting frame at 24ms or
+ * later", read a frame late (the probe read the height before Motion wrote
+ * it); at the frame's end, on 18-23ms frames, the last resting frame can be
+ * 23ms (46965684173) with the first moving one past 40.
+ */
+const leadOk = (run, ms) => {
+  if (!run || run.start === undefined) return false
+  const at = (run.first > 40 ? run.first : 0) + ms
+  return run.start + 2 >= at && run.start <= at + run.frame
+}
 const runWidthOk = (run) => !!run && run.ran - run.moved <= 3 * run.frame
 const ranFor = (run, ms) => runWidthOk(run) && run.moved - 2 <= ms && ms <= run.ran + run.frame
 await spec("motion-collapsible", { init: overlayProbe, video: true }, async (env) => {
@@ -1738,11 +1779,14 @@ await spec("motion-collapsible", { init: overlayProbe, video: true }, async (env
     log("collapsible at the frame's end vs read in the probe's callback", JSON.stringify({ enter: enter && { ran: enter.ran, moved: enter.moved, frame: enter.frame, lead: enter.lead }, callback: opened && closed ? heightRun(cb, opened[0], closed[0]) : null }))
   }
   const bad = []
-  // the height runs on Motion's JS clock: measured by frame (heightRun)
-  for (const [name, run] of [["opening", enter], ["folding", exit]])
+  // the height runs on Motion's JS clock: measured by frame (heightRun), its
+  // start placed on its own clock (onClock)
+  const enterC = onClock(enter, 220, CURVE.decel)
+  const exitC = onClock(exit, 180, CURVE.accel)
+  for (const [name, run] of [["opening", enterC], ["folding", exitC]])
     if (run && !runWidthOk(run)) bad.push(`the frames do not pin the ${name} down (bounds over 3 frames apart): ${JSON.stringify(run)}`)
-  if (!ranFor(enter, 220) || !leadOk(enter, 40)) bad.push(`height should open in 220ms after 40ms: ${JSON.stringify(enter)}`)
-  if (!ranFor(exit, 180) || exit.to !== 0) bad.push(`height should fold in 180ms to 0: ${JSON.stringify(exit)}`)
+  if (!ranFor(enterC, 220) || !leadOk(enterC, 40)) bad.push(`height should open in 220ms after 40ms: ${JSON.stringify(enterC)}`)
+  if (!ranFor(exitC, 180) || exit.to !== 0) bad.push(`height should fold in 180ms to 0: ${JSON.stringify(exitC)}`)
   if (!fadeIn || Math.abs(fadeIn.duration - 220) > 2 || fadeIn.easing !== STANDARD) bad.push(`body should fade in 220ms ${STANDARD}`)
   if (!fadeOut || Math.abs(fadeOut.duration - 180) > 2 || fadeOut.easing !== STANDARD) bad.push(`body should fade out 180ms ${STANDARD}`)
   if (!hidden) bad.push("folded content is not hidden")
@@ -2344,6 +2388,11 @@ const dockRun = (heights, from, to) => {
     frames: span.map((h) => [h[0] - t0, h[1]]),
     // the rest frame on the page's clock: where the frames' times start
     at: t0,
+    // as heightRun: the last resting frame, the first moving one, its height
+    lead: 0,
+    next: span[0][0] - t0,
+    h1: span[0][1],
+    restH: rest,
   }
 }
 /** Clicks a row of the list by the file's name (the row itself, not its thumbnail). */
@@ -2441,26 +2490,30 @@ await spec("viewer-dock", { chrome: true, init: [viewerProbe, listLayout], video
   // it is measured again, up to four times, and the first run that is pinned
   // down is the one judged, by the same 3-frame bound and the same 500 / 200ms.
   // Four unpinned runs fail the checks below, with all of them reported.
-  const runs = { open: [opened], close: [dockRun(await page.evaluate(() => window.__viewer.heights), t2, Infinity)] }
+  // each on its own clock (onClock): the open is emphasized-decelerate over
+  // 500ms, the close emphasized-accelerate over 200ms (MotionTokens dockEnter, dockExit)
+  const openC = (r) => onClock(r, 500, CURVE.decel)
+  const closeC = (r) => onClock(r, 200, CURVE.accel)
+  const runs = { open: [openC(opened)], close: [closeC(dockRun(await page.evaluate(() => window.__viewer.heights), t2, Infinity))] }
   while (runs.open.length < 4 && !(runWidthOk(runs.open.at(-1)) && runWidthOk(runs.close.at(-1)))) {
     const o0 = await page.evaluate(() => performance.now())
     await openRow(page, V3)
     await seen(page, DOCK_OPEN)
     await heightAtRest(page)
     const o1 = await page.evaluate(() => performance.now())
-    runs.open.push(dockRun(await page.evaluate(() => window.__viewer.heights), o0, o1))
+    runs.open.push(openC(dockRun(await page.evaluate(() => window.__viewer.heights), o0, o1)))
     const c0 = await page.evaluate(() => performance.now())
     await page.goBack()
     await closedDock(page)
     await heightAtRest(page)
-    runs.close.push(dockRun(await page.evaluate(() => window.__viewer.heights), c0, Infinity))
+    runs.close.push(closeC(dockRun(await page.evaluate(() => window.__viewer.heights), c0, Infinity)))
   }
   // the first close as read in the probe's own frame callback (how it was read
   // until 12-03) next to the frame's end: the evidence of what moved
   const rafRuns = await page.evaluate(() => window.__viewer.rafHeights)
   // the same window: up to where the first close came to rest
   const t2end = runs.close[0] ? runs.close[0].at + runs.close[0].frames.at(-1)[0] + 100 : Infinity
-  log("dock close at the frame's end vs read in the probe's callback", JSON.stringify({ end: runs.close[0], callback: dockRun(rafRuns, t2, t2end) }))
+  log("dock close at the frame's end vs read in the probe's callback", JSON.stringify({ end: runs.close[0], callback: closeC(dockRun(rafRuns, t2, t2end)) }))
   const pinned = (list) => list.find(runWidthOk) ?? list.at(-1)
   const open = pinned(runs.open)
   const closed = pinned(runs.close)
@@ -2798,20 +2851,23 @@ await spec("motion-measure-selftest", {}, async (env) => {
     return { end: heightRun(rec.frames, mark, Infinity), callback: heightRun(cb, mark, Infinity) }
   }
   const brief = (r) => r && { ran: r.ran, moved: r.moved, frame: r.frame, width: r.ran - r.moved }
-  for (const [what, measure, ms] of [["the dock's close", close, 200], ["the collapsible's opening", open, 220]]) {
+  for (const [what, measure, ms, curve] of [["the dock's close", close, 200, CURVE.accel], ["the collapsible's opening", open, 220, CURVE.decel]]) {
+    // every run read as the specs read the product's: for the length asked
+    // for, on the token's curve (onClock)
+    const read = (r) => onClock(r, ms, curve)
     const right = []
     const slow = []
     for (let i = 0; i < 3; i++) right.push(await measure(ms))
     for (let i = 0; i < 3; i++) slow.push(await measure(2 * ms))
-    log(`selftest ${what}`, JSON.stringify({ right: right.map((r) => ({ end: brief(r.end), callback: brief(r.callback), callbackPasses: ranFor(r.callback, ms) })), slow: slow.map((r) => brief(r.end)) }))
-    c(`${what} of ${ms}ms on a starved page reads ${ms}ms, every time`, right.every((r) => ranFor(r.end, ms)), right.map((r) => r.end))
-    c(`one of ${2 * ms}ms does not read ${ms}ms, every time`, slow.every((r) => !ranFor(r.end, ms)), slow.map((r) => r.end))
+    log(`selftest ${what}`, JSON.stringify({ right: right.map((r) => ({ end: brief(read(r.end)), callback: brief(read(r.callback)), callbackPasses: ranFor(read(r.callback), ms) })), slow: slow.map((r) => brief(read(r.end))) }))
+    c(`${what} of ${ms}ms on a starved page reads ${ms}ms, every time`, right.every((r) => ranFor(read(r.end), ms)), right.map((r) => read(r.end)))
+    c(`one of ${2 * ms}ms does not read ${ms}ms, every time`, slow.every((r) => !ranFor(read(r.end), ms)), slow.map((r) => read(r.end)))
     if (measure === open) {
       // the lead: kept, it reads; left out, it does not
       const early = []
       for (let i = 0; i < 3; i++) early.push(await open(ms, 0))
-      c("the opening's 40ms lead reads, every time", right.every((r) => leadOk(r.end, 40)), right.map((r) => r.end))
-      c("one without the lead does not read it, every time", early.every((r) => !leadOk(r.end, 40)), early.map((r) => r.end))
+      c("the opening's 40ms lead reads, every time", right.every((r) => leadOk(read(r.end), 40)), right.map((r) => read(r.end)))
+      c("one without the lead does not read it, every time", early.every((r) => !leadOk(read(r.end), 40)), early.map((r) => read(r.end)))
     }
   }
   c.done()
