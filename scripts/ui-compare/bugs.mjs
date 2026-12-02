@@ -2648,6 +2648,112 @@ await spec("viewer-deep-link", { chrome: true, init: viewerProbe }, async (env) 
   c.done()
 })
 
+// A folder named like a video, holding one file of the same name: what 115's
+// offline download makes (txcloud's 云下载, 12-02: the page hung, the title bar
+// flickering). Once in a plain folder, once in a media library's scan path.
+// The folder is a folder because fs/list says is_dir, whatever its name.
+const NAMESAKE = "示例影片 2026 2160p Remux.mp4"
+const NAMESAKE_DIRS = [`${MOUNT}/同名文件夹`, `${MOUNT}/同名文件夹库`]
+// history writes and title changes, in the page
+const loopProbe = () => {
+  const p = (window.__loop = { writes: 0, titles: 0 })
+  for (const k of ["pushState", "replaceState"]) {
+    const orig = history[k].bind(history)
+    history[k] = (...a) => {
+      p.writes++
+      return orig(...a)
+    }
+  }
+  addEventListener("DOMContentLoaded", () =>
+    new MutationObserver(() => p.titles++).observe(document.head, { subtree: true, childList: true, characterData: true }),
+  )
+}
+const namesakeReady = (async () => {
+  if (only && !only.test("namesake-folder")) return
+  const src = await olPost("/api/fs/get", { path: `${VDIR}/${V1}` }, token)
+  const bytes = await fetch(src.raw_url, { headers: { Authorization: token } }).then((r) => r.arrayBuffer())
+  for (const dir of NAMESAKE_DIRS) {
+    await removeAll(dir, [NAMESAKE])
+    await olPost("/api/fs/mkdir", { path: `${dir}/${NAMESAKE}` }, token)
+    const put = await fetch(OL + "/api/fs/put", {
+      method: "PUT",
+      headers: { Authorization: token, "File-Path": encodeURIComponent(`${dir}/${NAMESAKE}/${NAMESAKE}`), "Content-Type": "application/octet-stream" },
+      body: bytes,
+    }).then((r) => r.json())
+    if (put.code !== 200) throw new Error(`put ${dir}: ${put.message}`)
+    // a sibling, so the parent is a folder of folders as 云下载 is
+    await olPost("/api/fs/mkdir", { path: `${dir}/另一部 2025.mkv` }, token).catch(() => {})
+  }
+  // the library: works are the folders under it (lib.mjs seeds 媒体库 the same way)
+  const lib = NAMESAKE_DIRS[1]
+  const paths = await olGet("/api/admin/media/scan_paths?media_type=video", token).catch(() => [])
+  if (!(paths ?? []).some((p) => p.path === lib))
+    await olPost("/api/admin/media/scan_paths/create", { media_type: "video", name: "同名文件夹库", path: lib, path_merge: true, enable_scrape: false }, token)
+  await olPost("/api/admin/media/scan/start", { media_type: "video" }, token)
+  for (let i = 0; i < 60; i++) {
+    if (await olGet(`/api/fs/media/by_path?path=${encodeURIComponent(`${lib}/${NAMESAKE}`)}`, token).then(() => true, () => false)) return
+    await sleep(1000)
+  }
+  throw new Error("the scan did not produce the namesake work")
+})()
+for (const dir of NAMESAKE_DIRS) {
+  const folder = `${dir}/${NAMESAKE}`
+  const kind = dir.endsWith("库") ? "library" : "plain"
+  await spec(`namesake-folder-${kind}`, { chrome: true, init: [viewerProbe, loopProbe] }, async (env) => {
+    const { page } = env
+    const c = checker(env)
+    await namesakeReady
+    const calls = { list: 0, get: 0 }
+    page.on("request", (r) => {
+      const p = new URL(r.url()).pathname
+      if (p.endsWith("/api/fs/list")) calls.list++
+      if (p.endsWith("/api/fs/get")) calls.get++
+    })
+    // in the page, unless it has stopped answering
+    const probe = () => Promise.race([page.evaluate(() => ({ ...window.__loop, title: document.title })), sleep(3000).then(() => null)])
+    // lands on the folder's list, then 5 s with nothing more: no request for
+    // the listing or the object, no history write, no title change
+    const stays = async (how) => {
+      const landed = await item(page, NAMESAKE).waitFor({ timeout: 15000 }).then(() => true, () => false)
+      const before = { ...calls, at: await probe() }
+      await sleep(5000)
+      const after = { ...calls, at: await probe() }
+      const d = {
+        list: after.list - before.list,
+        get: after.get - before.get,
+        writes: (after.at?.writes ?? NaN) - (before.at?.writes ?? NaN),
+        titles: (after.at?.titles ?? NaN) - (before.at?.titles ?? NaN),
+        total: { ...calls },
+        path: pathOf(page),
+      }
+      c(`${how}: lands on the folder's list`, landed && pathOf(page) === folder && !(await page.locator(DOCK_OPEN).count().catch(() => 1)), d)
+      c(`${how}: then stays (no listing, fs/get, history write or title change in 5 s)`, d.list === 0 && d.get === 0 && d.writes === 0 && d.titles === 0, d)
+      return d
+    }
+    await go(page, dir, 1200)
+    await openRow(page, NAMESAKE)
+    const t0 = { ...calls }
+    await stays("from its parent")
+    c("from its parent: one listing of it, no request after another", calls.list - t0.list <= 2 && calls.get - t0.get <= 2, { ...calls, from: t0 })
+    // its file: the player over the folder, Back to the folder
+    await openRow(page, NAMESAKE)
+    c("its file opens the docked player", await seen(page, DOCK_OPEN, 15000))
+    c("at the file's address", pathOf(page) === `${folder}/${NAMESAKE}`, pathOf(page))
+    c("and plays", await playing(page))
+    await page.goBack()
+    c("Back closes the player", await closedDock(page, 10000))
+    await stays("Back")
+    for (const how of ["a link to it", "refresh"]) {
+      const n = { ...calls }
+      if (how === "refresh") await page.reload({ waitUntil: "domcontentloaded" })
+      else await page.goto(OL + encodeURI(folder), { waitUntil: "domcontentloaded" })
+      await stays(how)
+      c(`${how}: a bounded number of requests`, calls.list - n.list <= 2 && calls.get - n.get <= 2, { ...calls, from: n })
+    }
+    c.done()
+  })
+}
+
 // downloads from the list: the row's button, the right-click menu and the
 // selection bar save one file in this tab; two files go as one package
 await spec("viewer-downloads", { init: viewerProbe }, async (env) => {
