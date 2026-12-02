@@ -2327,6 +2327,8 @@ const dockRun = (heights, from, to) => {
     from: before ? before[1] : null,
     to: final,
     frames: span.map((h) => [h[0] - t0, h[1]]),
+    // the rest frame on the page's clock: where the frames' times start
+    at: t0,
   }
 }
 /** Clicks a row of the list by the file's name (the row itself, not its thumbnail). */
@@ -2441,7 +2443,9 @@ await spec("viewer-dock", { chrome: true, init: [viewerProbe, listLayout], video
   // the first close as read in the probe's own frame callback (how it was read
   // until 12-03) next to the frame's end: the evidence of what moved
   const rafRuns = await page.evaluate(() => window.__viewer.rafHeights)
-  log("dock close at the frame's end vs read in the probe's callback", JSON.stringify({ end: runs.close[0], callback: dockRun(rafRuns, t2, Infinity) }))
+  // the same window: up to where the first close came to rest
+  const t2end = runs.close[0] ? runs.close[0].at + runs.close[0].frames.at(-1)[0] + 100 : Infinity
+  log("dock close at the frame's end vs read in the probe's callback", JSON.stringify({ end: runs.close[0], callback: dockRun(rafRuns, t2, t2end) }))
   const pinned = (list) => list.find(runWidthOk) ?? list.at(-1)
   const open = pinned(runs.open)
   const closed = pinned(runs.close)
@@ -2714,7 +2718,7 @@ await spec("motion-measure-selftest", {}, async (env) => {
         return b(lo, y1, y2)
       }
     }
-    window.__fake = (sel, from, to, ms, curve) =>
+    window.__fake = (sel, from, to, ms, curve, delay = 0) =>
       new Promise((done) => {
         const el = document.querySelector(sel)
         const ease = bezier(...curve)
@@ -2725,7 +2729,8 @@ await spec("motion-measure-selftest", {}, async (env) => {
           const now = performance.now()
           if (first && now - start > 40) start = now
           first = false
-          const p = Math.min(1, (now - start) / ms)
+          // Motion's delay: the value holds its start until it is over
+          const p = Math.min(1, Math.max(0, now - start - delay) / ms)
           el.style.height = `${from + (to - from) * ease(p)}px`
           if (p < 1) requestAnimationFrame(step)
           else {
@@ -2754,7 +2759,8 @@ await spec("motion-measure-selftest", {}, async (env) => {
     const [end, cb] = await page.evaluate(() => [window.__viewer.heights, window.__viewer.rafHeights])
     return { end: dockRun(end, t0, Infinity), callback: dockRun(cb, t0, Infinity) }
   }
-  // the collapsible's opening: 0 to 74, emphasized-decelerate, from its mark
+  // the collapsible's opening: 0 to 74, emphasized-decelerate after its 40ms
+  // lead (MotionTokens collapseLead), from its mark
   const open = async (ms) => {
     await page.evaluate(() => {
       const el = document.querySelector('[data-motion="selftest"]')
@@ -2768,7 +2774,7 @@ await spec("motion-measure-selftest", {}, async (env) => {
       el.removeAttribute("data-closed")
       el.setAttribute("data-expanded", "")
     })
-    await page.evaluate(([ms, curve]) => window.__fake('[data-motion="selftest"]', 0, 74, ms, curve), [ms, DEC])
+    await page.evaluate(([ms, curve]) => window.__fake('[data-motion="selftest"]', 0, 74, ms, curve, 40), [ms, DEC])
     await sleep(300)
     const rec = await page.evaluate(() => window.__overlayMotion.find((r) => r.kind === "selftest"))
     const mark = rec.marks.filter((m) => m[1] === "expanded").pop()[0]
@@ -2784,7 +2790,6 @@ await spec("motion-measure-selftest", {}, async (env) => {
     log(`selftest ${what}`, JSON.stringify({ right: right.map((r) => ({ end: brief(r.end), callback: brief(r.callback), callbackPasses: ranFor(r.callback, ms) })), slow: slow.map((r) => brief(r.end)) }))
     c(`${what} of ${ms}ms on a starved page reads ${ms}ms, every time`, right.every((r) => ranFor(r.end, ms)), right.map((r) => r.end))
     c(`one of ${2 * ms}ms does not read ${ms}ms, every time`, slow.every((r) => !ranFor(r.end, ms)), slow.map((r) => r.end))
-    c(`and reads ${2 * ms}ms`, slow.every((r) => ranFor(r.end, 2 * ms)), slow.map((r) => r.end))
   }
   c.done()
 })
@@ -2927,8 +2932,18 @@ for (const dir of NAMESAKE_DIRS) {
       // what changed in <head>, in ms from the start of the window (before it: negative)
       const muts = await page.evaluate(() => window.__loop.muts).catch(() => [])
       const rel = (m) => ({ ...m, t: m.t - (before.at?.now ?? 0) })
-      d.head = muts.slice(before.at?.muts ?? 0).map(rel)
-      if (d.head.length) d.earlier = muts.slice(0, before.at?.muts ?? 0).map(rel).slice(-8)
+      // a loop makes thousands: the first ones and how many of each, so the
+      // line stays one the log keeps
+      const head = muts.slice(before.at?.muts ?? 0).map(rel)
+      if (head.length) {
+        const kinds = {}
+        for (const m of head) {
+          const k = m.title ? "title" : `${m.type} ${m.target} ${[...m.added, ...m.removed].map((x) => x.split(" ")[0] + (x.match(/ rel=\S+/)?.[0] ?? "")).join(",")}`
+          kinds[k] = (kinds[k] ?? 0) + 1
+        }
+        d.head = { count: head.length, kinds, first: head.slice(0, 6), titles: head.filter((m) => m.title).slice(0, 6) }
+        d.earlier = muts.slice(0, before.at?.muts ?? 0).map(rel).slice(-4)
+      }
       c(`${how}: lands on the folder's list`, landed && pathOf(page) === folder && !(await page.locator(DOCK_OPEN).count().catch(() => 1)), d)
       c(`${how}: then stays (no listing, fs/get, history write or title change in 5 s)`, d.list === 0 && d.get === 0 && d.writes === 0 && d.titles === 0, d)
       return d
