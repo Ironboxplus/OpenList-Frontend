@@ -1,6 +1,6 @@
 import naturalSort from "typescript-natural-sort"
 import { cookieStorage, createStorageSignal } from "@solid-primitives/storage"
-import { createMemo, createSignal } from "solid-js"
+import { batch, createMemo, createSignal } from "solid-js"
 import { createStore, produce } from "solid-js/store"
 import { withoutNulls } from "./without-nulls"
 import { Obj, ObjType, StoreObj, MountDetails } from "~/types"
@@ -77,6 +77,18 @@ export const ObjStore = {
     setObjStore("provider", provider)
   },
   setObjs: setObjs,
+  /**
+   * A folder's listing: its entries and its path change as one. Apart, the
+   * new entries sit for a moment under the old path, and a folder named like
+   * the one file it holds (115's offline downloads) reads as a file of its
+   * parent (store/viewer.ts isListedFile): the page turns to the parent,
+   * which lists the parent, which turns it back, without end.
+   */
+  setListing: (listed: string, objs: Obj[], total: number) =>
+    batch(() => {
+      setObjs(objs)
+      setObjStore({ total, listed })
+    }),
   // The listed folder is the current object (as opposed to a preview page's
   // background sibling listing, where the current object is the open file).
   markFolder: () => setObjStore("obj", "is_dir", true),
