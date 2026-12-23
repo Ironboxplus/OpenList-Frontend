@@ -11,6 +11,8 @@ const h = vi.hoisted(() => ({
 vi.mock("~/hooks", () => ({
   useT: () => (k: string) => k,
   useRouter: () => ({ pathname: () => h.path() }),
+  // read when Markdown.tsx loads (List reaches it through the previews)
+  useCDN: () => ({}),
 }))
 
 import { ListTitle } from "../List"

@@ -1,4 +1,10 @@
 import { vi, afterEach } from "vitest"
+import { configure } from "@solidjs/testing-library"
+
+// waitFor / findBy give up after 1 s by default. With every core busy a menu's
+// exit, or a page's first render, can take longer than that while nothing is
+// wrong; a real hang still fails, at 5 s.
+configure({ asyncUtilTimeout: 5000 })
 ;(globalThis as any).window = globalThis.window || globalThis
 // Provide a usable runtime config so modules that import ~/utils (which loads
 // config.ts at import time) don't crash on an undefined api/base_path in tests.

@@ -85,7 +85,11 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 export const scanThisFolder = async (path: string) => {
   const t = useT()
   const { startFolderScan, mediaScanJobs } = await import("./client")
-  const out = await startFolderScan(path)
+  const out = await startFolderScan(path).catch((e: unknown) => ({
+    ok: false as const,
+    data: undefined,
+    message: e instanceof Error ? e.message : String(e),
+  }))
   if (!out.ok || !out.data) {
     notify.error(t("media.scan.failed", { error: out.message ?? "" }))
     return
@@ -97,7 +101,9 @@ export const scanThisFolder = async (path: string) => {
   try {
     while (mediaScanPending(job)) {
       await sleep(Date.now() - began > SLOW_AFTER_MS ? SLOW_POLL_MS : POLL_MS)
-      const jobs = await mediaScanJobs()
+      // A poll that throws (offline, signed out) counts as one that failed:
+      // the caller fires and forgets, so nothing may escape as a rejection.
+      const jobs = await mediaScanJobs().catch(() => ({ ok: false as const }))
       if (!jobs.ok) {
         if (++failures >= POLL_FAILURES) return
         continue

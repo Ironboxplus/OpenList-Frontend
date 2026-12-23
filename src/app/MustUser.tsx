@@ -66,9 +66,11 @@ export const loadMe = async (
     // failed /me (AUDIT 2026-12-23 P0-2). A 401 ends the session (the token
     // and every cache kept as the user, store/session.ts) on the way to the
     // login page; any other failure leaves no one signed in behind the
-    // error it shows.
+    // error it shows. The session ends whatever the token was: a guest from a
+    // share page has none, so dropping it changed nothing and ended nothing,
+    // and the guest went on as me() (P2-10). Ending twice is harmless.
     if (resp.code === 401) changeToken()
-    else endSession()
+    endSession()
   }
   let ok = false
   handleResp(

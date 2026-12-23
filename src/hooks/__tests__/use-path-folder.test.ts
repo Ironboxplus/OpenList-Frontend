@@ -149,6 +149,17 @@ describe("load more", () => {
     expect(objStore.objs.map((o) => o.name)).toEqual(["a.mkv"])
   })
 
+  it("a refresh whose first page fails asks for no other (P2-10)", async () => {
+    fsList.mockReset()
+    fsList.mockResolvedValue({ code: 500, message: "storage down", data: null })
+    const { refresh, setPathAs } = usePath()
+    setPathAs("/a/dir")
+    setGlobalPage(3)
+    expect(await within(refresh())).toBe("done")
+    expect(fsList).toHaveBeenCalledTimes(1)
+    expect(objStore.err).toBe("storage down")
+  })
+
   it("a refresh lists every page that was shown, and no more", async () => {
     fsList.mockReset()
     fsList.mockImplementation(

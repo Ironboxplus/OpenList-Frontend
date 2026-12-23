@@ -193,6 +193,11 @@
     "common": {
       "proxy_user_agent": "代理 User-Agent",
       "proxy_user_agent-tips": "代理下载时发往上游请求的自定义 User-Agent。留空则透传客户端的 User-Agent。"
+    },
+    "table_fields": {
+      "status": {
+        "reloading": "重载中"
+      }
     }
   }
 }

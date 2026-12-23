@@ -5,6 +5,7 @@ import { cleanup, fireEvent, render } from "@solidjs/testing-library"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import type { MediaScanJob } from "~/platform/contracts/task"
 import { groupTasks } from "../grouping"
+import { sourceTarget } from "../ops/actions"
 import { OpsContext, type Ops } from "../ops/context"
 import { SyncPanel } from "../ops/SyncPanel"
 import { rowTargets, TaskRow } from "../ops/TaskRow"
@@ -43,8 +44,8 @@ const makeOps = (over: Partial<Ops> = {}): Ops => ({
   canStopSync: () => false,
   stopSync: vi.fn(),
   open: vi.fn(),
+  openSource: vi.fn(),
   syncSnapshot: () => undefined,
-  watchSync: vi.fn(),
   ...over,
 })
 
@@ -147,6 +148,35 @@ describe("a row's first button", () => {
     )
     fireEvent.click(primary)
     expect(ops.correct).toHaveBeenCalledWith(v)
+  })
+
+  it("offers no correction it cannot make (the work is out of the user's reach, P2-7)", () => {
+    const v = viewOf({
+      id: "dl",
+      type: "offline.download",
+      src: "magnet:?dn=X",
+      dst: "/115/dl",
+      end: 0,
+      mediaScan: scan({
+        items: [
+          {
+            id: 7,
+            path: "/115/dl/X",
+            title: "X",
+            is_folder: true,
+            recognized: false,
+          },
+        ],
+      }),
+    })
+    const { queryAllByTestId, getByTestId } = mount(
+      v,
+      makeOps({ canOpenMedia: () => false }),
+    )
+    expect(getByTestId("task-media").getAttribute("data-state")).toBe(
+      "unrecognized",
+    )
+    expect(queryAllByTestId("row-primary")).toHaveLength(0)
   })
 
   it("is not there when nothing waits for the user", () => {
@@ -292,5 +322,44 @@ describe("rowTargets", () => {
     })
     expect(rowTargets(failedUpload).failed).toEqual([])
     expect(rowTargets(failedUpload).removable).toBe(true)
+  })
+})
+
+describe("where a row's source opens (P2-8)", () => {
+  it("a single file's copy or move: its folder, with the file lit", () => {
+    const copy = viewOf({
+      type: "file.copy",
+      src: "/115/a/movie.mkv",
+      dst: "/s3/b",
+    })
+    expect(copy.g.via).toBe("single")
+    expect(sourceTarget(copy)).toEqual({
+      dir: "/115/a",
+      highlight: "movie.mkv",
+    })
+    const move = viewOf({ type: "file.move", src: "/x.txt", dst: "/b" })
+    expect(sourceTarget(move)).toEqual({ dir: "/", highlight: "x.txt" })
+  })
+
+  it("an archive being extracted: its folder, with the archive lit", () => {
+    const zip = viewOf({
+      type: "archive.extract",
+      src: "/115/dl/pack.zip",
+      dst: "/115/out",
+    })
+    expect(zip.g.kind).toBe("decompress")
+    expect(sourceTarget(zip)).toEqual({
+      dir: "/115/dl",
+      highlight: "pack.zip",
+    })
+  })
+
+  it("a folder copied as a tree: the folder itself", () => {
+    const tree = viewOf(
+      { id: "F", type: "file.copy", src: "/a/F", dst: "/b" },
+      { id: "x", type: "file.copy", src: "/a/F/x", dst: "/b/F", at: 10 },
+    )
+    expect(tree.g.via).not.toBe("single")
+    expect(sourceTarget(tree)).toEqual({ dir: "/a/F" })
   })
 })

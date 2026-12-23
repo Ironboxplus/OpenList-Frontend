@@ -183,3 +183,26 @@ describe("MediaBrowser search", () => {
     expect(h.setParams.filter((c) => !c.replace)).toEqual([])
   })
 })
+
+describe("MediaBrowser: back to page 1 (P2-10)", () => {
+  it("a filter or another way to browse replaces the page in the URL; paging pushes it", async () => {
+    narrow(true)
+    const { getByText } = mount()
+    await flush()
+    // the pager: a step the user can go back from
+    fireEvent.click(getByText("media.browser.next_page"))
+    await flush()
+    expect(h.setParams.at(-1)).toEqual({
+      params: { page: "2" },
+      replace: false,
+    })
+    // another way to browse starts over at page 1 without an entry
+    fireEvent.click(getByText("media.browser.folders"))
+    await flush()
+    expect(h.setParams.at(-1)).toEqual({
+      params: { page: undefined },
+      replace: true,
+    })
+    expect(h.setParams.filter((c) => !c.replace)).toHaveLength(1)
+  })
+})

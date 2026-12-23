@@ -1,4 +1,4 @@
-import { fireEvent, render } from "@solidjs/testing-library"
+import { fireEvent, render, waitFor } from "@solidjs/testing-library"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 vi.mock("~/hooks", async () => {
@@ -123,8 +123,8 @@ describe("ResourceList", () => {
       (i) => i.textContent === "Delete row",
     )!
     fireEvent.keyDown(del, { key: "Enter" })
-    await new Promise((r) => setTimeout(r, 20))
-    expect(onDelete).toHaveBeenCalledWith(ROWS[1])
+    // the item acts once the menu has closed, after its exit (menu-after-close.ts)
+    await waitFor(() => expect(onDelete).toHaveBeenCalledWith(ROWS[1]))
     expect(onEdit).not.toHaveBeenCalled()
   })
 

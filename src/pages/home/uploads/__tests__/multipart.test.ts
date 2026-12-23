@@ -21,7 +21,11 @@ vi.mock("../util", () => ({
 }))
 vi.mock("../stream", () => ({ StreamUpload: vi.fn(async () => undefined) }))
 
-import { MAX_STATUS_MISSES, MultipartUpload } from "../multipart"
+import {
+  MAX_STATUS_MISSES,
+  MAX_STILL_POLLS,
+  MultipartUpload,
+} from "../multipart"
 
 const MiB = 1024 * 1024
 const file = () => new File([new Uint8Array(3 * MiB)], "a.bin")
@@ -114,6 +118,81 @@ describe("multipart upload", () => {
     await vi.advanceTimersByTimeAsync(2000 * (MAX_STATUS_MISSES + 5))
     expect(u.outcome()).toMatch(/lost contact/)
     expect(get.mock.calls.length).toBeLessThanOrEqual(MAX_STATUS_MISSES + 2)
+  })
+
+  describe("a complete request that never answers (P2-10)", () => {
+    /** init answers; complete hangs until its signal stops it. */
+    const hang = () => {
+      let stopped: AbortSignal | undefined
+      post.mockImplementation(
+        (url: string, _b: unknown, cfg?: { signal?: AbortSignal }) => {
+          if (url === "/fs/multipart/init") return Promise.resolve(ok(session))
+          stopped = cfg?.signal
+          return new Promise((r) =>
+            cfg?.signal?.addEventListener("abort", () =>
+              r({ code: -1, message: "canceled" }),
+            ),
+          )
+        },
+      )
+      put.mockResolvedValue(ok(session))
+      return { signal: () => stopped }
+    }
+
+    it("ends as a success once the status says it completed", async () => {
+      const h = hang()
+      get.mockResolvedValue(ok({ ...session, state: "completed" }))
+      const u = run()
+      await vi.advanceTimersByTimeAsync(10_000)
+      expect(u.outcome()).toBe("ok")
+      expect(u.setUpload).toHaveBeenCalledWith("progress", 100)
+      // and the request left hanging is stopped
+      expect(h.signal()?.aborted).toBe(true)
+      expect(get.mock.calls.length).toBeLessThanOrEqual(5)
+    })
+
+    it("ends as a success when the session was reaped (404)", async () => {
+      hang()
+      get.mockResolvedValue({ code: 404, message: "not found", data: null })
+      const u = run()
+      await vi.advanceTimersByTimeAsync(10_000)
+      expect(u.outcome()).toBe("ok")
+    })
+
+    it("ends with the session's error when it failed", async () => {
+      hang()
+      get.mockResolvedValue(
+        ok({ ...session, state: "failed", error: "quota exceeded" }),
+      )
+      const u = run()
+      await vi.advanceTimersByTimeAsync(10_000)
+      expect(u.outcome()).toBe("quota exceeded")
+    })
+
+    it("ends when the server is gone, not polled for ever", async () => {
+      const h = hang()
+      get.mockResolvedValue(noAnswer)
+      const u = run()
+      await vi.advanceTimersByTimeAsync(2000 * (MAX_STATUS_MISSES + 5))
+      expect(u.outcome()).toMatch(/lost contact/)
+      expect(get.mock.calls.length).toBeLessThanOrEqual(MAX_STATUS_MISSES + 2)
+      expect(h.signal()?.aborted).toBe(true)
+      const asked = get.mock.calls.length
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(get.mock.calls.length).toBe(asked)
+    })
+
+    it("ends when the storage stops moving for an hour", async () => {
+      hang()
+      get.mockResolvedValue(
+        ok({ ...session, state: "receiving", storage_progress: 40 }),
+      )
+      const u = run()
+      await vi.advanceTimersByTimeAsync(2000 * (MAX_STILL_POLLS - 10))
+      expect(u.outcome()).toBeUndefined()
+      await vi.advanceTimersByTimeAsync(2000 * 20)
+      expect(u.outcome()).toMatch(/stopped moving/)
+    })
   })
 
   it("a cancel while the server finishes stops it", async () => {

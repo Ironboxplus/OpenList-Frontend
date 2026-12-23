@@ -44,6 +44,12 @@ const MAX_FLOW_RETRIES = 400
  * and says so, instead of asking for ever (AUDIT 2026-12-23 P0-6).
  */
 export const MAX_STATUS_MISSES = 90
+/**
+ * Status polls in a row (2 s apart: an hour) in which the storage has not
+ * moved while the complete request is still out. Past them it is not waited
+ * for any longer.
+ */
+export const MAX_STILL_POLLS = 1800
 
 const canceled = () => new Error("canceled")
 
@@ -318,12 +324,17 @@ export const MultipartUpload: Upload = async (
   setUpload("status", "backending")
   setUpload("speed", 0)
   let settled = false
+  // The complete request has its own stop: a cancel stops it, and so does
+  // giving up on it below.
+  const completeCtl = new AbortController()
+  const stopComplete = () => completeCtl.abort()
+  signal?.addEventListener("abort", stopComplete, { once: true })
   // a CDN-cut connection resolves to undefined and the polling below takes
   // over; the catch is defensive — mpRequest throws only on cancellation
   const completePromise: Promise<SnapResp | undefined> = mpRequest<SnapResp>(
     r.post("/fs/multipart/complete", undefined, {
       headers: { "X-Upload-Id": uploadId },
-      signal,
+      signal: completeCtl.signal,
     }),
   )
     .catch(() => undefined)
@@ -331,15 +342,54 @@ export const MultipartUpload: Upload = async (
       settled = true
     })
 
-  while (!settled) {
-    await sleep(2000, signal)
-    if (settled) break
-    const st = await mpRequest<SnapResp>(
-      r.get(`/fs/multipart/status?upload_id=${uploadId}`, { signal }),
-    )
-    if (st?.code === 200 && st.data.state === "receiving") {
-      setUpload("progress", st.data.storage_progress | 0)
+  // While it is out the session is polled. The request can hang (a proxy
+  // holding it open): an end the status shows is the answer, and the wait is
+  // bounded as the polling below is, not spun for ever (P2-10).
+  try {
+    let misses = 0
+    let still = 0
+    let last = -1
+    while (!settled) {
+      await sleep(2000, signal)
+      if (settled) break
+      const st = await mpRequest<SnapResp>(
+        r.get(`/fs/multipart/status?upload_id=${uploadId}`, { signal }),
+      )
+      if (settled) break
+      if (st?.code === 404) {
+        // reaped: it has completed (as read below)
+        setUpload("progress", 100)
+        return
+      }
+      if (st?.code !== 200) {
+        if (++misses >= MAX_STATUS_MISSES)
+          throw new Error(
+            "lost contact with the server while it finished the upload",
+          )
+        continue
+      }
+      misses = 0
+      const state = st.data.state
+      if (state === "completed") {
+        setUpload("progress", 100)
+        return
+      }
+      if (state !== "receiving")
+        throw new Error(st.data.error || `upload failed (${state})`)
+      const p = st.data.storage_progress | 0
+      setUpload("progress", p)
+      if (p !== last) {
+        last = p
+        still = 0
+      } else if (++still >= MAX_STILL_POLLS) {
+        throw new Error(
+          "the storage stopped moving while it finished the upload",
+        )
+      }
     }
+  } finally {
+    signal?.removeEventListener("abort", stopComplete)
+    if (!settled) completeCtl.abort()
   }
   const fin = await completePromise
   if (fin) {

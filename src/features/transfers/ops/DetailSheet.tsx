@@ -145,7 +145,7 @@ const Body = (props: { v: View; snapshot?: SyncSnapshot }) => {
             path={g().source.path || "—"}
             onOpen={
               g().source.path.startsWith("/") && !g().source.local
-                ? () => ops.open(g().source.path)
+                ? () => ops.openSource(v())
                 : undefined
             }
           />
@@ -268,20 +268,22 @@ const Body = (props: { v: View; snapshot?: SyncSnapshot }) => {
             >
               {mediaText(t, s())}
             </p>
-            <Show when={m().kind === "unrecognized"}>
+            <Show when={m().kind === "unrecognized" && ops.canOpenMedia(v())}>
               <Button
                 variant="outline"
                 class="mt-2 h-9 gap-1.5 px-3"
+                data-testid="detail-media-correct"
                 onClick={() => ops.correct(v())}
               >
                 <TbWand class="size-4" aria-hidden="true" />
                 {tk(t, "detail.correct")}
               </Button>
             </Show>
-            <Show when={m().kind === "added"}>
+            <Show when={m().kind === "added" && ops.canOpenMedia(v())}>
               <Button
                 variant="outline"
                 class="mt-2 h-9 px-3"
+                data-testid="detail-media-open"
                 onClick={() => ops.openMedia(v())}
               >
                 {tk(t, "detail.open_item")}

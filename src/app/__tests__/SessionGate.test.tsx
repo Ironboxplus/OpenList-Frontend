@@ -14,7 +14,9 @@ vi.mock("~/hooks", async (importOriginal) => ({
 
 import { bus } from "~/utils"
 import { me, setMe } from "~/store"
-import { SessionGate, sameUser } from "../MustUser"
+import { onSessionEnd } from "~/store/session"
+import { changeToken } from "~/utils/request"
+import { loadMe, SessionGate, sameUser } from "../MustUser"
 
 const user = (over: Record<string, unknown> = {}) =>
   ({
@@ -212,5 +214,26 @@ describe("sameUser", () => {
     expect(sameUser(user(), user())).toBe(true)
     expect(sameUser(user(), user({ role: 1 }))).toBe(false)
     expect(sameUser(user(), user({ base_path: "/x" }))).toBe(false)
+  })
+})
+
+describe("loadMe: a 401 (P2-10)", () => {
+  it("ends the session even when there was no token to drop (a guest from a share page)", async () => {
+    // a guest browsing a share: no token, me() is the guest
+    changeToken("")
+    setMe(user({ id: 2, username: "guest", role: 1 }))
+    const ended = vi.fn()
+    const off = onSessionEnd(ended)
+    try {
+      const ok = await loadMe(
+        async () => ({ code: 401, message: "unauthorized", data: null }) as any,
+        { share: false, quiet: true },
+      )
+      expect(ok).toBe(false)
+      expect(ended).toHaveBeenCalled()
+      expect(me().id).toBeUndefined()
+    } finally {
+      off()
+    }
   })
 })

@@ -90,6 +90,17 @@ describe("MoviCore", () => {
     )
   })
 
+  it("speaks zh-CN whatever the browser's language (v0.4.1-openlist.9)", async () => {
+    const languages = vi.spyOn(navigator, "language", "get")
+    languages.mockReturnValue("en-US")
+    try {
+      const el = await mount()
+      expect(el.getAttribute("lang")).toBe("zh-CN")
+    } finally {
+      languages.mockRestore()
+    }
+  })
+
   it("gives movi the fallback font for ASS", async () => {
     const el = await mount()
     const v = el.getAttribute("subtitlefallbackfont")!

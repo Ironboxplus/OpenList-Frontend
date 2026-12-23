@@ -48,8 +48,11 @@ export const HttpDirectUpload: Upload = async (
       headers: {
         Overwrite: overwrite,
       },
+      signal,
     },
   )
+  // canceled while the server was asked: nothing is sent to the storage
+  if (signal?.aborted) throw new Error("canceled")
 
   const uploadInfo = resp.data
 
@@ -88,16 +91,19 @@ export const HttpDirectUpload: Upload = async (
   }
 }
 
-/** Cancel stops the request: the upload ends as canceled, not as a failure. */
-const abortWith = (
+/**
+ * Cancel stops the request: the upload ends as canceled, not as a failure.
+ * Returns true when it was canceled already: the caller must not send (P1-5).
+ */
+export const abortWith = (
   xhr: XMLHttpRequest,
   signal: AbortSignal | undefined,
   reject: (e: Error) => void,
-) => {
-  if (!signal) return
+): boolean => {
+  if (!signal) return false
   if (signal.aborted) {
     reject(new Error("canceled"))
-    return
+    return true
   }
   const stop = () => xhr.abort()
   signal.addEventListener("abort", stop, { once: true })
@@ -105,6 +111,7 @@ const abortWith = (
     signal.removeEventListener("abort", stop),
   )
   xhr.addEventListener("abort", () => reject(new Error("canceled")))
+  return false
 }
 
 async function uploadSingle(
@@ -138,7 +145,7 @@ async function uploadSingle(
     xhr.addEventListener("error", () => {
       reject(new Error("Upload failed"))
     })
-    abortWith(xhr, signal, reject)
+    if (abortWith(xhr, signal, reject)) return
 
     xhr.open(method, uploadURL)
 
@@ -198,7 +205,7 @@ async function uploadChunked(
       xhr.addEventListener("error", () => {
         reject(new Error(`Upload chunk ${i + 1} failed`))
       })
-      abortWith(xhr, signal, reject)
+      if (abortWith(xhr, signal, reject)) return
 
       xhr.open(method, uploadURL)
 

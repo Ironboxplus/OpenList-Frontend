@@ -253,9 +253,9 @@ const TransfersPage = () => {
 
   // ---- actions -----------------------------------------------------------
   const { flashing, flashRows } = createFlash()
-  const open = (path: string) => {
+  const open = (dir: string, highlight?: string) => {
     setDetailOpen(false)
-    to(filesLinkFor({ dir: path }))
+    to(filesLinkFor({ dir, highlight }))
   }
   const actions = createTransferActions({
     t,
@@ -267,8 +267,6 @@ const TransfersPage = () => {
   const openDetail = (id: string) => {
     setDetailId(id)
     setDetailOpen(true)
-    const v = untrack(byId).get(id)
-    if (v?.g.sync) transfers.openJob(v.g.sync.id)
   }
   const ops: Ops = {
     ...actions,
@@ -368,15 +366,30 @@ const TransfersPage = () => {
     const id = detailId()
     return id === undefined ? undefined : byId().get(id)
   }
-  const closeDetail = () => {
-    setDetailOpen(false)
-    transfers.openJob(undefined)
-  }
+  const closeDetail = () => setDetailOpen(false)
   // a drawer whose row went away (cleared, or regrouped) closes
   createEffect(() => {
     if (detailOpen() && detailId() !== undefined && !detailView())
       setDetailOpen(false)
   })
+
+  // ---- the one sync job whose events are fetched ---------------------------
+  // The store follows one job at a time: the drawer's, else the sync row
+  // opened last. Only a change of job reaches the store, not every poll's
+  // new row object (P0-1); closing the drawer over a row still open keeps it.
+  const watchedJob = createMemo(() => {
+    if (detailOpen()) {
+      const id = detailView()?.g.sync?.id
+      if (id !== undefined) return id
+    }
+    const opened = [...expanded()]
+    for (let i = opened.length - 1; i >= 0; i--) {
+      const id = byId().get(opened[i])?.g.sync?.id
+      if (id !== undefined) return id
+    }
+    return undefined
+  })
+  createEffect(on(watchedJob, (id) => transfers.openJob(id)))
 
   const row = (id: string, compact?: boolean) => (
     <Show when={byId().get(id)}>

@@ -55,9 +55,9 @@ const TaskCenterList = (props: { goAll: (taskId?: string) => void }) => {
     t,
     store: transfers,
     flashRows,
-    open: (path) => {
+    open: (dir, highlight) => {
       setTaskCenterOpen(false)
-      to(filesLinkFor({ dir: path }))
+      to(filesLinkFor({ dir, highlight }))
     },
   })
   // the drawer has no room for the files or the details: a row opens its

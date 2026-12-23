@@ -2,7 +2,7 @@
 // (P1-1), a ?task= link reaches a finished sync job in the history once the
 // history has loaded (P1-3), and an older backend's tasks (no group fields)
 // still come as one row per operation.
-import { cleanup, render, waitFor } from "@solidjs/testing-library"
+import { cleanup, fireEvent, render, waitFor } from "@solidjs/testing-library"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { JSX } from "solid-js"
 import type { UnifiedTask } from "~/platform/contracts/task"
@@ -97,18 +97,32 @@ vi.mock("../ops/Overview", async (orig) => ({
   ...(await orig<Record<string, unknown>>()),
   Overview: () => null,
 }))
-vi.mock("../ops/TaskRow", () => ({
-  TaskRow: (p: { v: { id: string; s: { tier: number } } }): JSX.Element => (
-    <div data-row={p.v.id} data-tier={p.v.s.tier} />
-  ),
-}))
+vi.mock("../ops/TaskRow", async () => {
+  const { useOps } = await import("../ops/context")
+  return {
+    TaskRow: (p: { v: { id: string; s: { tier: number } } }): JSX.Element => {
+      const ops = useOps()
+      return (
+        <div data-row={p.v.id} data-tier={p.v.s.tier}>
+          <button data-toggle={p.v.id} onClick={() => ops.toggle(p.v.id)} />
+          <button
+            data-open-detail={p.v.id}
+            onClick={() => ops.detail(p.v.id)}
+          />
+        </div>
+      )
+    },
+  }
+})
 vi.mock("../ops/DetailSheet", () => ({
-  DetailSheet: (p: { open: boolean; v?: { id: string } }): JSX.Element => (
-    <div
-      data-testid="detail"
-      data-open={String(p.open)}
-      data-v={p.v?.id ?? ""}
-    />
+  DetailSheet: (p: {
+    open: boolean
+    v?: { id: string }
+    onClose: () => void
+  }): JSX.Element => (
+    <div data-testid="detail" data-open={String(p.open)} data-v={p.v?.id ?? ""}>
+      <button data-testid="detail-close" onClick={() => p.onClose()} />
+    </div>
   ),
 }))
 
@@ -127,6 +141,7 @@ beforeEach(() => {
   h.ctl.setHistory([])
   h.ctl.setLoaded(false)
   h.ctl.setUnseen(0)
+  h.openJob.mockClear()
 })
 afterEach(cleanup)
 
@@ -243,5 +258,70 @@ describe("transfers page: an older backend", () => {
     await waitFor(() => expect(rows(container).length).toBe(2))
     expect(rows(container).sort()).toEqual(["tree:F", "up:u1"])
     expect(rows(container, "history-list")).toEqual(["sync:old"])
+  })
+})
+
+describe("P0-1: the sync job whose events are fetched", () => {
+  const running = () =>
+    syncTask("j1", "/115/a", "/s3/b", {
+      state: "running",
+      stats: { transferring: [] },
+    } as never)
+  const other = () =>
+    syncTask("j2", "/115/c", "/s3/d", { state: "running" } as never)
+  const click = (sel: string) =>
+    fireEvent.click(document.querySelector<HTMLElement>(sel)!)
+  /** The jobs the page asked the store to follow, in order (closing is undefined). */
+  const asked = () => h.openJob.mock.calls.map((c) => c[0])
+
+  it("is asked for once while its row is open, however often the list polls", async () => {
+    h.ctl.setTasks([running(), other()])
+    render(() => <TransfersPage />)
+    h.ctl.setLoaded(true)
+    await waitFor(() =>
+      expect(document.querySelector('[data-toggle="sync:j1"]')).not.toBeNull(),
+    )
+    // running with no file being sent (P1-3): a live row, not history
+    expect(
+      document.querySelector('[data-row="sync:j1"]')!.getAttribute("data-tier"),
+    ).toBe("0")
+    expect(rows(document.body)).toContain("sync:j1")
+    h.openJob.mockClear()
+    click('[data-toggle="sync:j1"]')
+    expect(asked()).toEqual(["j1"])
+    // every poll brings new row objects: nothing is asked again
+    for (let i = 0; i < 5; i++) h.ctl.setTasks([running(), other()])
+    await Promise.resolve()
+    expect(asked()).toEqual(["j1"])
+    // its drawer opens and closes over the open row: still the same job
+    click('[data-open-detail="sync:j1"]')
+    h.ctl.setTasks([running(), other()])
+    click('[data-testid="detail-close"]')
+    expect(asked()).toEqual(["j1"])
+    // the row folds: the store lets the job go
+    click('[data-toggle="sync:j1"]')
+    expect(asked()).toEqual(["j1", undefined])
+  })
+
+  it("the drawer's job comes first, then the row opened last; a closed drawer lets go", async () => {
+    h.ctl.setTasks([running(), other()])
+    render(() => <TransfersPage />)
+    h.ctl.setLoaded(true)
+    await waitFor(() =>
+      expect(document.querySelector('[data-toggle="sync:j2"]')).not.toBeNull(),
+    )
+    h.openJob.mockClear()
+    click('[data-open-detail="sync:j2"]')
+    expect(asked()).toEqual(["j2"])
+    click('[data-toggle="sync:j1"]')
+    expect(asked()).toEqual(["j2"])
+    click('[data-testid="detail-close"]')
+    expect(asked()).toEqual(["j2", "j1"])
+    click('[data-toggle="sync:j1"]')
+    expect(asked()).toEqual(["j2", "j1", undefined])
+    // a drawer alone, closed: let go
+    click('[data-open-detail="sync:j2"]')
+    click('[data-testid="detail-close"]')
+    expect(asked()).toEqual(["j2", "j1", undefined, "j2", undefined])
   })
 })

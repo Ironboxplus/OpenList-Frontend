@@ -1,7 +1,7 @@
 // The three things that feed the error center, each through the real entry
 // point: a failed response (handleResp), a failed task (the transfers store),
 // and a storage that did not load (StorageLoadingBar).
-import { render } from "@solidjs/testing-library"
+import { render, waitFor } from "@solidjs/testing-library"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { taskFailureInput } from "~/features/transfers/adapter"
 import {
@@ -151,31 +151,45 @@ describe("source 2: failed tasks (transfers store)", () => {
 
 describe("source 3: storages that failed to load (StorageLoadingBar)", () => {
   it("records each failed storage once across polls", async () => {
+    let polls = 0
     mockApi({
-      "GET /admin/storage/loading": () => ({
-        total: 2,
-        pending: 0,
-        loading: 1,
-        loaded: 0,
-        failed: 1,
-        finished: false,
-        items: [
-          {
-            mount_path: "/dav",
-            driver: "WebDav",
-            state: "failed",
-            error: "401 from remote",
-          },
-          { mount_path: "/ok", driver: "Local", state: "loading" },
-        ],
-      }),
+      "GET /admin/storage/loading": () => {
+        polls++
+        return {
+          total: 2,
+          pending: 0,
+          loading: 1,
+          loaded: 0,
+          failed: 1,
+          finished: false,
+          items: [
+            {
+              mount_path: "/dav",
+              driver: "WebDav",
+              state: "failed",
+              error: "401 from remote",
+            },
+            { mount_path: "/ok", driver: "Local", state: "loading" },
+          ],
+        }
+      },
     })
+    // the bar polls only on an admin's page (it waits to know who is signed in)
+    const { setMe } = await import("~/store")
+    setMe({ id: 1, username: "admin", role: 2, base_path: "/" } as never)
     const { default: Bar } = await import("~/pages/manage/StorageLoadingBar")
     const { unmount } = render(() => <Bar />)
+    // the same failure seen twice: a third poll is asked for only once the
+    // second answer was handled (counted, not timed: a busy machine is
+    // slower than any fixed wait)
+    await waitFor(() => expect(polls).toBeGreaterThanOrEqual(3), {
+      timeout: 15_000,
+    })
     await settle()
-    await new Promise((r) => setTimeout(r, 1700))
     unmount()
+    // read as that admin: the error center keeps each user's own records
     const recs = errorCenter.records()
+    setMe({} as never)
     expect(recs).toHaveLength(1)
     expect(recs[0]).toMatchObject({
       category: "driver",

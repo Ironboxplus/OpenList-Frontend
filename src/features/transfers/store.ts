@@ -27,6 +27,7 @@ import { createStallTracker } from "./stall"
 import {
   applyStaged,
   canRestart,
+  canRetry,
   canStage,
   COMMIT_MS,
   type Staged,
@@ -287,6 +288,8 @@ export const createTransfersStore = (deps: StoreDeps) =>
     let inflight: Promise<void> | undefined
     let rerun: { full: boolean } | undefined
     let infoLogged = false
+    /** Bumped by reset() (logout): work begun before it is not applied after. */
+    let resetGen = 0
 
     const interval = () =>
       viewers > 0 && activeCount() > 0
@@ -388,6 +391,7 @@ export const createTransfersStore = (deps: StoreDeps) =>
     }
 
     const doRefresh = async (full: boolean) => {
+      const gen = resetGen
       const now = deps.now()
       const nextUndone = await fetchSide(false, now)
       const before = new Set(
@@ -422,6 +426,8 @@ export const createTransfersStore = (deps: StoreDeps) =>
         !!nextSync &&
         syncTasks().some((t) => !nextSync.some((n) => n.id === t.id))
       await fetchDetail(now)
+      // what the last user's session fetched is not the next user's list
+      if (gen !== resetGen) return
       // Every poll passes through the stall tracker once, here, so a task's
       // progress time and stale flag come from one place.
       stall.track(
@@ -598,8 +604,21 @@ export const createTransfersStore = (deps: StoreDeps) =>
     }
 
     // ---- staged actions: on screen now, sent after COMMIT_MS, undoable ------
-    const stagedTimers = new Map<number, ReturnType<typeof setTimeout>>()
+    const stagedTimers = new Map<
+      number,
+      {
+        timer: ReturnType<typeof setTimeout>
+        settle: (o: StageOutcome) => void
+      }
+    >()
     const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))
+
+    // An action being sent when reset() comes stops at its next await: nothing
+    // more of it reaches the server or the next user's list (P1-4).
+    const ABANDONED = Symbol("reset")
+    const alive = (gen: number) => {
+      if (gen !== resetGen) throw ABANDONED
+    }
 
     /**
      * One batch action on some tasks of one type. A backend without the batch
@@ -610,9 +629,11 @@ export const createTransfersStore = (deps: StoreDeps) =>
       type: TacheType,
       op: SomeOp,
       ids: string[],
+      gen: number,
     ): Promise<SomeResult> => {
       if (deps.postTacheSome) {
         const res = await deps.postTacheSome(type, op, ids)
+        alive(gen)
         if (res.kind !== "unsupported" || op === "restart_some") return res
       } else if (op === "restart_some") return { kind: "unsupported" }
       const single = op.slice(0, -"_some".length) as TaskAction
@@ -624,6 +645,7 @@ export const createTransfersStore = (deps: StoreDeps) =>
         } catch (e) {
           errors[id] = e instanceof Error ? e.message : String(e)
         }
+        alive(gen)
       }
       return { kind: "ok", errors }
     }
@@ -648,15 +670,21 @@ export const createTransfersStore = (deps: StoreDeps) =>
     const restartByCancel = async (
       type: TacheType,
       ids: string[],
+      gen: number,
     ): Promise<{ failed: number; notStopped: number }> => {
-      const failed = missed(await some(type, "cancel_some", ids), ids.length)
+      const failed = missed(
+        await some(type, "cancel_some", ids, gen),
+        ids.length,
+      )
       const key = (id: string) => `${type}:${id}`
       const state = (id: string) =>
         untrack(rawTasks).find((t) => t.id === key(id))?.state
       let stopped: string[] = []
       for (let i = 0; i < RESTART_POLLS; i++) {
         await sleep(RESTART_POLL_MS)
+        alive(gen)
         await refresh({ full: true })
+        alive(gen)
         stopped = ids.filter((id) => {
           const st = state(id)
           return st !== undefined && sectionOf(st) !== "active"
@@ -665,7 +693,7 @@ export const createTransfersStore = (deps: StoreDeps) =>
       }
       const retried =
         stopped.length > 0
-          ? missed(await some(type, "retry_some", stopped), stopped.length)
+          ? missed(await some(type, "retry_some", stopped, gen), stopped.length)
           : 0
       return {
         failed: failed + retried,
@@ -675,6 +703,7 @@ export const createTransfersStore = (deps: StoreDeps) =>
 
     const commitStaged = async (seq: number): Promise<StageOutcome> => {
       stagedTimers.delete(seq)
+      const gen = resetGen
       const s = untrack(staged).find((x) => x.seq === seq)
       const out: StageOutcome = { undone: false, failed: 0, notStopped: 0 }
       if (!s) return out
@@ -695,36 +724,49 @@ export const createTransfersStore = (deps: StoreDeps) =>
         const type = t.legacy.tacheType
         byType.set(type, [...(byType.get(type) ?? []), t])
       }
+      // Logged out while this was being sent: the rest is not sent, and the
+      // next user hears nothing of it.
+      const abandoned = (): StageOutcome => ({
+        undone: true,
+        failed: 0,
+        notStopped: 0,
+      })
       try {
         for (const [type, ts] of byType) {
           const ids = (xs: UnifiedTask[]) => xs.map((t) => t.correlationId)
           if (s.action !== "retry") {
             const op = s.action === "cancel" ? "cancel_some" : "delete_some"
-            out.failed += missed(await some(type, op, ids(ts)), ts.length)
+            out.failed += missed(await some(type, op, ids(ts), gen), ts.length)
             continue
           }
+          // As the tasks are now, not when the user acted: in the five
+          // seconds one may have come back to life or finished (P1-4), and
+          // only one that has ended (and may) is retried.
           const stuck = ts.filter(canRestart)
-          const ended = ts.filter((t) => !canRestart(t))
+          const ended = ts.filter(canRetry)
           if (ended.length > 0)
             out.failed += missed(
-              await some(type, "retry_some", ids(ended)),
+              await some(type, "retry_some", ids(ended), gen),
               ended.length,
             )
           if (stuck.length === 0) continue
-          const res = await some(type, "restart_some", ids(stuck))
+          const res = await some(type, "restart_some", ids(stuck), gen)
           if (res.kind !== "unsupported") {
             out.failed += missed(res, stuck.length)
             continue
           }
-          const r = await restartByCancel(type, ids(stuck))
+          const r = await restartByCancel(type, ids(stuck), gen)
           out.failed += r.failed
           out.notStopped += r.notStopped
         }
       } catch (e) {
+        if (e === ABANDONED) return abandoned()
         report(undefined, e)
         out.failed += list.length
       }
+      if (gen !== resetGen) return abandoned()
       await refresh({ full: true })
+      if (gen !== resetGen) return abandoned()
       setStaged((xs) => xs.filter((x) => x.seq !== seq))
       return out
     }
@@ -754,16 +796,16 @@ export const createTransfersStore = (deps: StoreDeps) =>
       setStaged((xs) => [...xs, { seq, action, ids, at: deps.now().getTime() }])
       let settle!: (o: StageOutcome) => void
       const sent = new Promise<StageOutcome>((r) => (settle = r))
-      stagedTimers.set(
-        seq,
-        setTimeout(() => void commitStaged(seq).then(settle), delayMs),
-      )
+      stagedTimers.set(seq, {
+        timer: setTimeout(() => void commitStaged(seq).then(settle), delayMs),
+        settle,
+      })
       return {
         count: ids.size,
         undo: () => {
-          const timer = stagedTimers.get(seq)
-          if (timer === undefined) return false
-          clearTimeout(timer)
+          const pending = stagedTimers.get(seq)
+          if (pending === undefined) return false
+          clearTimeout(pending.timer)
           stagedTimers.delete(seq)
           setStaged((xs) => xs.filter((x) => x.seq !== seq))
           settle({ undone: true, failed: 0, notStopped: 0 })
@@ -789,8 +831,14 @@ export const createTransfersStore = (deps: StoreDeps) =>
       infoLogged = false
       stall.clear()
       firstSeen.clear()
-      for (const s of stagedTimers.values()) clearTimeout(s)
+      // what is being sent stops at its next step; what waits is never sent
+      resetGen++
+      const waiting = [...stagedTimers.values()]
       stagedTimers.clear()
+      for (const w of waiting) {
+        clearTimeout(w.timer)
+        w.settle({ undone: true, failed: 0, notStopped: 0 })
+      }
       setStaged([])
       deps.localUploads?.clearFinished(["success", "error", "canceled"])
       lastState.clear()
@@ -815,8 +863,14 @@ export const createTransfersStore = (deps: StoreDeps) =>
         }
       })
 
-    /** Open (or with undefined, close) the sync job detail; fetches at once. */
+    /**
+     * Open (or with undefined, close) the sync job detail; fetches at once.
+     * Asking again for the job already open does nothing: the detail it has
+     * stays, and the next poll brings it up to date (P0-1: a row that asked
+     * at every poll cleared it and fetched again, without end).
+     */
     const openJob = (id: string | undefined) => {
+      if (id === untrack(detailId)) return
       setDetail(undefined)
       setDetailId(id)
       if (id) void refresh({ full: false })
@@ -824,8 +878,10 @@ export const createTransfersStore = (deps: StoreDeps) =>
 
     const loadHistory = async () => {
       if (!deps.isAdmin() || capability() === "no") return
+      const gen = resetGen
       try {
         const resp = await deps.fetchSyncHistory()
+        if (gen !== resetGen) return
         if (resp.code === 200) {
           const now = deps.now()
           setHistory((resp.data ?? []).map((s) => mapSyncSnapshot(s, now)))

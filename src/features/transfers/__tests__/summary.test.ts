@@ -272,6 +272,42 @@ describe("summarize", () => {
     expect(s.runPct).toBe(50)
     expect(s.tier).toBe(0)
   })
+
+  // P1-3: just started, checking, packing or unpacking: nothing is being
+  // sent, yet the job runs; it is not history and not "done".
+  it.each([
+    ["just started", {}],
+    ["checking", { stats: { totalChecks: 5, checks: 1, transferring: [] } }],
+    ["packing", { stage: "packing", stats: { transferring: [] } }],
+    [
+      "a check-only job",
+      {
+        spec: { src: "/115/a", dst: "/s3/b", mode: "check" },
+        stats: { checks: 3 },
+      },
+    ],
+  ])("a running job with no file being sent is active (%s)", (_, over) => {
+    const [g] = groupTasks([
+      syncTask("j", "/115/a", "/s3/b", { state: "running", ...over } as never),
+    ])
+    // long after it began: only "active" keeps it out of the history
+    const s = summarize(g, T0 + 60 * 60_000, noRates)
+    expect(s.counts.running).toBe(0)
+    expect(s.active).toBe(true)
+    expect(s.tier).toBe(0)
+  })
+
+  it("a finished job with nothing left is history", () => {
+    const [g] = groupTasks([
+      syncTask("j", "/115/a", "/s3/b", {
+        state: "succeeded",
+        ended_at: new Date(T0).toISOString(),
+      } as never),
+    ])
+    const s = summarize(g, T0 + 60 * 60_000, noRates)
+    expect(s.active).toBe(false)
+    expect(s.tier).toBe(4)
+  })
 })
 
 describe("relPath", () => {

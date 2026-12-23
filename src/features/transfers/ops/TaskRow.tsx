@@ -85,7 +85,12 @@ const RowActions = (props: {
   const t = useT()
   const ops = useOps()
   const v = () => props.v
-  const primary = () => primaryAction(t, v())
+  // "Correct" needs the media item's path (a user whose base path is not the
+  // root may not reach it): without it the button would do nothing (P2-7)
+  const primary = () => {
+    const p = primaryAction(t, v())
+    return p?.key === "correct" && !ops.canOpenMedia(v()) ? undefined : p
+  }
   const many = () => v().g.kind === "sync" || v().s.total > 1
   const targets = () => rowTargets(v())
   const runPrimary = () => {
@@ -189,7 +194,8 @@ const RowActions = (props: {
           <Show when={!v().g.source.local && v().g.source.path.startsWith("/")}>
             <DropdownMenuItem
               class="gap-2"
-              onSelect={() => ops.open(v().g.source.path)}
+              data-testid="row-open-source"
+              onSelect={() => ops.openSource(v())}
             >
               <TbExternalLink class="size-4" aria-hidden="true" />
               {tk(t, "row.open_source")}
@@ -395,11 +401,11 @@ export const TaskRow = (props: { v: View; compact?: boolean }) => {
   const g = () => v().g
   const s = () => v().s
   const open = () => ops.isOpen(v().id)
+  // Which sync job's events are fetched is the page's to say (it knows every
+  // open row and the drawer); a row only remembers it was opened.
   const [opened, setOpened] = createSignal(false)
   createEffect(() => {
-    if (!open()) return
-    setOpened(true)
-    if (g().kind === "sync") ops.watchSync(v())
+    if (open()) setOpened(true)
   })
   const stalled = () => s().staleSince !== undefined
   return (

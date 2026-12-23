@@ -2,6 +2,7 @@
 // a storage, a user, a share, a meta) and the storage form's messenger were
 // mounted for every signed-in user, so typing their address opened them past
 // the guard of their list. Each now opens for whoever may open its list.
+import { memoryIntegration, Router } from "@solidjs/router"
 import { render, screen, waitFor } from "@solidjs/testing-library"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
@@ -33,7 +34,12 @@ const open = async (to: string, who: Record<string, unknown>) => {
   const route = getRoutes().find((r) => r.to === to)
   if (!route) throw new Error(`no route ${to}`)
   const Page = route.component
-  const view = render(() => <Page />)
+  // the editors are made per `:id` (perId), which reads the router's params
+  const view = render(() => (
+    <Router source={memoryIntegration()}>
+      <Page />
+    </Router>
+  ))
   await waitFor(() => {
     if (!screen.queryByText("page") && !screen.queryByText("forbidden"))
       throw new Error("nothing shown yet")

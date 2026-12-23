@@ -24,6 +24,9 @@ vi.mock("~/components", () => ({
     </a>
   ),
   Paginator: () => null,
+  // the file-type icon map (utils/icon) reads these when it loads
+  VscodeIconsFileTypeAi2: () => null,
+  VscodeIconsFileTypePhotoshop2: () => null,
 }))
 
 import { SearchResult, stripBase } from "../Search"

@@ -372,15 +372,159 @@ describe("staged actions", () => {
   })
 })
 
+describe("P1-4: a retry is sent for the tasks as they are then", () => {
+  const failed = (id: string) =>
+    raw({ id, state: 7, error: "boom", end_time: "2026-10-08T09:59:30Z" })
+
+  it("skips a task that came back to life or finished in the five seconds", async () => {
+    const lists = {
+      copy: {
+        undone: [] as TacheRaw[],
+        done: [failed("back"), failed("ok"), failed("still")],
+      },
+    }
+    const w = world(lists)
+    await w.store.refresh()
+    const h = w.store.stage("retry", ["copy:back", "copy:ok", "copy:still"])
+    expect(h.count).toBe(3)
+    // someone else retried "back" (it runs again) and "ok" ended well
+    lists.copy = {
+      undone: [raw({ id: "back" })],
+      done: [
+        raw({ id: "ok", state: 2, end_time: "2026-10-08T10:00:02Z" }),
+        failed("still"),
+      ],
+    }
+    await w.store.refresh()
+    await vi.advanceTimersByTimeAsync(COMMIT_MS)
+    expect(w.some.mock.calls.map((c) => [c[1], c[2]])).toEqual([
+      ["retry_some", ["still"]],
+    ])
+    expect(await h.sent).toEqual({ undone: false, failed: 0, notStopped: 0 })
+    w.store.dispose()
+  })
+})
+
 describe("logging out", () => {
-  it("drops the actions not yet sent", async () => {
+  it("drops the actions not yet sent, and says they were not", async () => {
     const w = world({ copy: { undone: [raw({ id: "a" })], done: [] } })
     await w.store.refresh()
-    w.store.stage("cancel", ["copy:a"])
+    const h = w.store.stage("cancel", ["copy:a"])
     w.store.reset()
+    expect(await h.sent).toEqual({ undone: true, failed: 0, notStopped: 0 })
     await vi.advanceTimersByTimeAsync(COMMIT_MS * 2)
     expect(w.some).not.toHaveBeenCalled()
     await settle()
+    w.store.dispose()
+  })
+
+  it("stops an older backend's restart half way: nothing is retried, nothing told", async () => {
+    const lists = {
+      copy: { undone: [raw({ id: "s" })], done: [] as TacheRaw[] },
+    }
+    const w = world(lists)
+    w.some.mockImplementation(async (_t, op) => {
+      if (op === "restart_some") return { kind: "unsupported" }
+      if (op === "cancel_some")
+        lists.copy = {
+          undone: [],
+          done: [raw({ id: "s", state: 4, end_time: "2026-10-08T10:01:01Z" })],
+        }
+      return { kind: "ok", errors: {} }
+    })
+    await w.store.refresh()
+    w.clock.t += 61_000
+    await w.store.refresh()
+    const h = w.store.stage("retry", ["copy:s"])
+    await vi.advanceTimersByTimeAsync(COMMIT_MS)
+    // canceled; it waits to see the task stop, and the user logs out
+    expect(w.some.mock.calls.map((c) => c[1])).toEqual([
+      "restart_some",
+      "cancel_some",
+    ])
+    const fetches = vi.fn(w.deps.fetchTache)
+    w.deps.fetchTache = fetches
+    w.store.reset()
+    await vi.advanceTimersByTimeAsync(RESTART_POLL_MS * (RESTART_POLLS + 1))
+    expect(w.some.mock.calls.map((c) => c[1])).toEqual([
+      "restart_some",
+      "cancel_some",
+    ])
+    expect(fetches).not.toHaveBeenCalled()
+    expect(await h.sent).toEqual({ undone: true, failed: 0, notStopped: 0 })
+    expect(w.store.tasks()).toEqual([])
+    w.store.dispose()
+  })
+
+  it("a list fetched before the logout is not shown after it", async () => {
+    let answer!: () => void
+    const w = world(
+      { copy: { undone: [raw({ id: "a" })], done: [] } },
+      {
+        fetchSyncList: vi.fn(
+          () =>
+            new Promise((r) => {
+              answer = () => r({ code: 200, message: "ok", data: [] })
+            }),
+        ) as any,
+        isAdmin: () => true,
+      },
+    )
+    const done = w.store.refresh()
+    await vi.waitFor(() => expect(w.deps.fetchSyncList).toHaveBeenCalled())
+    w.store.reset()
+    answer()
+    await done
+    expect(w.store.tasks()).toEqual([])
+    expect(w.store.loaded()).toBe(false)
+    w.store.dispose()
+  })
+})
+
+describe("P0-1: the open sync job", () => {
+  const snap = (id: string) => ({
+    id,
+    spec: { src: "/115/a", dst: "/s3/b" },
+    state: "running",
+    started_at: "2026-10-08T09:59:00Z",
+    counters: {},
+  })
+
+  it("asking for the job already open neither clears its detail nor fetches again", async () => {
+    const fetchSyncJob = vi.fn((id: string) => ok(snap(id)))
+    const w = world(
+      {},
+      {
+        isAdmin: () => true,
+        fetchSyncList: vi.fn(() => ok([snap("j")])) as any,
+        fetchSyncJob: fetchSyncJob as any,
+      },
+    )
+    await w.store.refresh()
+    expect(w.store.syncAvailable()).toBe(true)
+    w.store.openJob("j")
+    await vi.waitFor(() => expect(w.store.detail()?.id).toBe("sync:j"))
+    expect(fetchSyncJob).toHaveBeenCalledTimes(1)
+    const d = w.store.detail()
+    // a row re-asking at every poll (P0-1) changes nothing
+    for (let i = 0; i < 5; i++) {
+      w.store.openJob("j")
+      expect(w.store.detail()).toBe(d)
+    }
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(fetchSyncJob).toHaveBeenCalledTimes(1)
+    expect(w.store.detail()).toBe(d)
+    // another job: the old detail goes, the new one is fetched
+    w.store.openJob("k")
+    expect(w.store.detail()).toBeUndefined()
+    await vi.waitFor(() => expect(w.store.detail()?.id).toBe("sync:k"))
+    expect(fetchSyncJob).toHaveBeenLastCalledWith("k")
+    // closed
+    w.store.openJob(undefined)
+    expect(w.store.detail()).toBeUndefined()
+    w.store.openJob(undefined)
+    await settle()
+    expect(fetchSyncJob).toHaveBeenCalledTimes(2)
     w.store.dispose()
   })
 })

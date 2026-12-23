@@ -10,6 +10,7 @@ import {
   openScanItem,
 } from "~/features/media/scan-actions"
 import type { SyncSnapshot, UnifiedTask } from "~/platform/contracts/task"
+import { basename, dirname } from "../paths"
 import type { View } from "../sorting"
 import { COMMIT_MS, type StagedAction } from "../staged"
 import type { StagedHandle, TransfersStore } from "../store"
@@ -17,10 +18,7 @@ import type { Ops } from "./context"
 import { fmtInt, groupTitle, tk, type T } from "./text"
 import { syncJobOf } from "./views"
 
-export type ActionStore = Pick<
-  TransfersStore,
-  "stage" | "act" | "detail" | "openJob"
->
+export type ActionStore = Pick<TransfersStore, "stage" | "act" | "detail">
 
 const FLASH_MS = 1300
 
@@ -53,6 +51,19 @@ const verbOf = (t: T, v: View) => {
   )
 }
 
+/**
+ * Where a row's source is in the file browser. A single file's copy or move,
+ * and an archive being extracted, start from a file: its folder opens with
+ * it lit (P2-8; the file's own path opened as a folder, which it is not).
+ * Every other source is a folder.
+ */
+export const sourceTarget = (v: View): { dir: string; highlight?: string } => {
+  const p = v.g.source.path
+  if (v.g.via !== "single" && v.g.kind !== "decompress") return { dir: p }
+  const name = basename(p)
+  return name ? { dir: dirname(p) || "/", highlight: name } : { dir: p }
+}
+
 const mediaItem = (v: View) => {
   const item = v.s.media?.item
   return item && canOpenScanItem(item) ? item : undefined
@@ -62,8 +73,8 @@ export const createTransferActions = (o: {
   t: T
   store: ActionStore
   flashRows: (ids: readonly string[]) => void
-  /** Go to a folder in the file browser. */
-  open: (path: string) => void
+  /** Go to a folder in the file browser, with one of its entries lit. */
+  open: (dir: string, highlight?: string) => void
   /** A row is about to leave the list (its drawer should close). */
   onRemoveGroup?: (v: View) => void
 }): Pick<
@@ -76,10 +87,10 @@ export const createTransferActions = (o: {
   | "canOpenMedia"
   | "openMedia"
   | "open"
+  | "openSource"
   | "canStopSync"
   | "stopSync"
   | "syncSnapshot"
-  | "watchSync"
 > & {
   run: (
     action: StagedAction,
@@ -182,6 +193,10 @@ export const createTransferActions = (o: {
       if (item) openScanItem(item)
     },
     open: (path) => o.open(path),
+    openSource: (v) => {
+      const to = sourceTarget(v)
+      o.open(to.dir, to.highlight)
+    },
     canStopSync: (v) => syncJobOf(v)?.state === "running",
     stopSync: (v) => {
       const job = syncJobOf(v)
@@ -195,10 +210,6 @@ export const createTransferActions = (o: {
         d.legacy.snapshot.id === id
         ? d.legacy.snapshot
         : undefined
-    },
-    watchSync: (v) => {
-      const id = v.g.sync?.id
-      if (id !== undefined) store.openJob(id)
     },
   }
 }

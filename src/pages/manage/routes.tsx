@@ -143,9 +143,12 @@ const guarded =
  */
 export const perId = (Page: Component) => () => {
   const params = useParams()
+  // keyed, with a child that takes the value: only such a child is made
+  // anew (untracked) for each new value; a child without the argument is
+  // not, and the page stayed on the first item (P0-2).
   return (
     <Show when={{ id: params.id }} keyed>
-      {() => <Page />}
+      {(_k) => <Page />}
     </Show>
   )
 }

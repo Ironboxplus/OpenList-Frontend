@@ -117,20 +117,21 @@ export const usePath = () => {
   // handle pathname change
   // if confirm current path is dir, fetch List directly
   // if not, fetch get then determine if it is dir or file
+  /** True when what the path shows (from history, or listed) arrived. */
   const handlePathChange = (
     path: string,
     index?: number,
     rp?: boolean,
     force?: boolean,
     quiet = false,
-  ) => {
+  ): Promise<boolean> => {
     cancelObj?.()
     cancelList?.()
     retry_pass = rp ?? false
     ObjStore.setErr("")
     if (hasHistory(path, index)) {
       log(`handle [${getHistoryKey(path, index)}] from history`)
-      return recoverHistory(path, index)
+      return recoverHistory(path, index).then(() => true)
     } else if (IsDirRecord[path]) {
       log(`handle [${getHistoryKey(path, index)}] as folder`)
       return handleFolder(
@@ -149,19 +150,35 @@ export const usePath = () => {
   }
 
   // handle enter obj that don't know if it is dir or file
-  const handleObj = async (path: string, index?: number, quiet = false) => {
+  /** True when the object came (and, for a folder, its listing). */
+  const handleObj = async (
+    path: string,
+    index?: number,
+    quiet = false,
+  ): Promise<boolean> => {
     shouldKeepState() || quiet || ObjStore.setState(State.FetchingObj)
     const resp = await getObj(path)
+    let arrived = false
+    let listing: Promise<boolean> | undefined
     handleRespWithoutNotify(
       resp,
       (data) => {
+        arrived = true
         ObjStore.setProvider(data.provider)
         ObjStore.setMountDetails(data.mount_details)
         ObjStore.setShareLimits(data.allow_preview, data.allow_download)
         if (data.is_dir) {
           ObjStore.setObj(data)
           setPathAs(path)
-          handleFolder(path, index, undefined, false, false, false, quiet)
+          listing = handleFolder(
+            path,
+            index,
+            undefined,
+            false,
+            false,
+            false,
+            quiet,
+          )
           return
         }
         // A file opens over its folder (store/viewer.ts): the folder is
@@ -183,6 +200,7 @@ export const usePath = () => {
       },
       handleErr,
     )
+    return listing ?? arrived
   }
 
   // change enter a folder or turn page or load more
@@ -312,7 +330,7 @@ export const usePath = () => {
         resetGlobalPage()
         // more than one page shown: the first one alone would drop the rest
         // for a moment, so this one is not quiet
-        await handlePathChange(
+        const first = await handlePathChange(
           path,
           globalPage,
           retry_pass,
@@ -322,8 +340,9 @@ export const usePath = () => {
         // Back to as many pages as were shown. A page that does not come
         // ends it: asking again at once would only fail again, for ever
         // (AUDIT 2026-12-23 P0-3); its error is what handleErr recorded.
-        // So does leaving the folder, or reaching its end.
-        while (globalPage < page) {
+        // So does leaving the folder, or reaching its end. A first page
+        // that did not come asks for no second (P2-10).
+        while (first && globalPage < page) {
           if (!(await loadMore())) break
           if (pathname() !== path) break
           if (objStore.objs.length >= objStore.total) break

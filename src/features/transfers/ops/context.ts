@@ -22,11 +22,12 @@ export interface Ops {
   /** A running sync job can be stopped (not staged: the sync API has no undo). */
   canStopSync: (v: View) => boolean
   stopSync: (v: View) => void
+  /** Go to a folder in the file browser. */
   open: (path: string) => void
+  /** Go to where the row's source is: a file is shown lit in its folder. */
+  openSource: (v: View) => void
   /** The full snapshot (with its events) of a sync job, once fetched. */
   syncSnapshot: (v: View) => SyncSnapshot | undefined
-  /** A sync job's row was opened: fetch its events. */
-  watchSync: (v: View) => void
 }
 
 export const OpsContext = createContext<Ops>()

@@ -68,6 +68,18 @@ describe("Scan this folder: the Adding toast", () => {
     expect(dismiss).toHaveBeenCalledWith(7)
   })
 
+  it("nothing escapes when the start or a poll throws (the menu fires and forgets)", async () => {
+    startFolderScan.mockRejectedValueOnce(new Error("offline"))
+    await expect(scanThisFolder("/lib/a")).resolves.toBeUndefined()
+    expect(show).not.toHaveBeenCalled()
+    startFolderScan.mockResolvedValue({ ok: true, data: job("running", "f5") })
+    mediaScanJobs.mockRejectedValue(new Error("gone"))
+    const p = scanThisFolder("/lib/a")
+    await vi.runAllTimersAsync()
+    await expect(p).resolves.toBeUndefined()
+    expect(dismiss).toHaveBeenCalledWith(7)
+  })
+
   it("a scan that ends tells its outcome in place of Adding", async () => {
     startFolderScan.mockResolvedValue({ ok: true, data: job("running", "f4") })
     mediaScanJobs.mockResolvedValue({

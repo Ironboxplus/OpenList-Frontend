@@ -127,7 +127,8 @@ export const MediaBrowser = (props: MediaBrowserProps) => {
   const [pageInput, setPageInput] = createSignal(String(initialPage))
 
   // 包装 setPage：同步到 URL。页码没变就不碰 URL（否则每次筛选都多一条历史）；
-  // 搜索、筛选带来的回到第一页用 replace，不压历史栈
+  // 搜索、筛选、排序、浏览方式带来的回到第一页用 replace，不压历史栈（P2-10）；
+  // 只有翻页按钮与跳页才压栈
   const setPage = (p: number, opts?: { replace?: boolean }) => {
     setPageRaw(p)
     setPageInput(String(p))
@@ -329,7 +330,7 @@ export const MediaBrowser = (props: MediaBrowserProps) => {
     } else {
       setOrderDir(reverse ? "desc" : "asc")
     }
-    setPage(1)
+    setPage(1, { replace: true })
   }
 
   const browseItems = createMemo(() => [
@@ -420,7 +421,7 @@ export const MediaBrowser = (props: MediaBrowserProps) => {
           value={browseMode()}
           onChange={(mode) => {
             setBrowseMode(mode)
-            setPage(1)
+            setPage(1, { replace: true })
             setSelected(null)
           }}
         />
@@ -433,7 +434,7 @@ export const MediaBrowser = (props: MediaBrowserProps) => {
             value={selectedScanPathId() ? String(selectedScanPathId()) : ALL}
             onChange={(v) => {
               setSelectedScanPathId(v === ALL ? 0 : Number(v))
-              setPage(1)
+              setPage(1, { replace: true })
             }}
           />
         </Show>
@@ -445,7 +446,7 @@ export const MediaBrowser = (props: MediaBrowserProps) => {
             value={selectedTypeTag() || ALL}
             onChange={(v) => {
               setSelectedTypeTag(v === ALL ? "" : v)
-              setPage(1)
+              setPage(1, { replace: true })
             }}
           />
         </Show>
@@ -457,7 +458,7 @@ export const MediaBrowser = (props: MediaBrowserProps) => {
             value={selectedContentTag() || ALL}
             onChange={(v) => {
               setSelectedContentTag(v === ALL ? "" : v)
-              setPage(1)
+              setPage(1, { replace: true })
             }}
           />
         </Show>
@@ -543,7 +544,7 @@ export const MediaBrowser = (props: MediaBrowserProps) => {
             value={selectedFolder()}
             onChange={(folder) => {
               setSelectedFolder(folder)
-              setPage(1)
+              setPage(1, { replace: true })
             }}
           />
         </div>

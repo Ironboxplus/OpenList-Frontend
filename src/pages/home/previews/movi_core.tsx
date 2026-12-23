@@ -116,6 +116,10 @@ export const MoviCore = (props: MoviCoreProps) => {
     const el = document.createElement("movi-player")
     for (const a of ["controls", "hdr", "fastseek"]) el.setAttribute(a, "")
     el.setAttribute("theme", "dark")
+    // The player's own words (tips, menus, settings, stats) are zh-CN,
+    // whatever the browser's language (v0.4.1-openlist.9+; subtitles
+    // and file names are left as they are)
+    el.setAttribute("lang", "zh-CN")
     if (props.autoplay) el.setAttribute("autoplay", "")
     // Only the first video starts at `startAt`; later ones start from the top.
     if (props.startAt && props.startAt > 5)

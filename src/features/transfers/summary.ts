@@ -140,7 +140,10 @@ const finish = (g: Group, now: number, s: Partial0): Summary => {
     s.counts.failed > 0 ||
     media?.kind === "unrecognized" ||
     media?.kind === "failed"
-  const active = s.counts.running > 0 || mediaBusy
+  // A running sync job is active even while no file is being sent: it may be
+  // checking, packing or unpacking, or have just started (P1-3).
+  const active =
+    s.counts.running > 0 || mediaBusy || g.sync?.state === "running"
   const tier: Tier = active
     ? 0
     : needsAction
