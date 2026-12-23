@@ -4145,7 +4145,7 @@ const libraryWorks = () =>
 
 // An offline download into a library folder, through the dialog: when it is
 // over its work is in the library (no scan started by hand), a toast says so
-// and opens the work, the task card says so, and the library page lists it.
+// and opens the work, the download's row says so, and the library page lists it.
 await spec("media-scan-download", { video: true, init: scanToastProbe }, async (env) => {
   const { page } = env
   const c = checker(env)
@@ -4189,10 +4189,9 @@ await spec("media-scan-download", { video: true, init: scanToastProbe }, async (
     c("the toast's button opens the work", pathOf(page) === `${SCAN_LIB}/${DL_WORK}`, pathOf(page))
   }
   await go(page, "/@transfers", 2500)
-  // a finished task is under Done, folded by default
-  await page.locator('[data-testid="section-done"] button[aria-expanded]').first().click()
-  const line = page.locator('[data-testid="task-media"]', { hasText: "新下载的影片" }).first()
-  c("the task card says it was added", await line.waitFor({ timeout: 15000 }).then(() => true, () => false))
+  // a download that has just ended is still in the main list, as a full row
+  const line = page.locator('[data-testid="task-list"] [data-testid="task-media"]', { hasText: "新下载的影片" }).first()
+  c("the download's row says it was added", await line.waitFor({ timeout: 15000 }).then(() => true, () => false))
   await go(page, "/@media/video", 2500)
   c("the video library lists the work", await page.getByText("新下载的影片").first().waitFor({ timeout: 15000 }).then(() => true, () => false))
   c("the library page says how new files get in", await seen(page, "[data-media-scan-hint]", 5000))
@@ -4270,11 +4269,100 @@ await spec("media-scan-old-backend", {}, async (env) => {
   await page.waitForTimeout(800)
   c("the library page has no line about downloads", (await page.locator("[data-media-scan-hint]").count()) === 0)
   await go(page, "/@transfers", 2000)
-  c("the task cards have no media line", (await page.locator('[data-testid="task-media"]').count()) === 0)
+  c("the transfers rows have no media line", (await page.locator('[data-testid="task-media"]').count()) === 0)
   const errorToasts = await page.locator('[data-toast-kind="error"]').allTextContents()
   c("no error toast", errorToasts.length === 0, errorToasts)
   c("no console error", consoleErrors.length === 0, consoleErrors)
   c("no page error", env.errors.length === 0, env.errors)
+  c.done()
+})
+
+// The transfers page shows an operation as one row. A folder copied to another
+// storage runs as a task for the folder and one per file; a new backend tags
+// them with a group, an older one does not and the page works the group out
+// from the paths. Either way: one row, whose panel lists the files; ?task= with
+// any of its tasks opens that row's details; the five numbers are on top and
+// the history below is folded. Nothing of it is an error on either backend.
+// Last of the specs: it adds a storage and tasks, and takes them away again.
+const XFER_SRC = `${MOUNT}/传输源`
+const XFER_DIR = "传输分组甲"
+const XFER_FILES = ["第1集.txt", "第2集.txt", "第3集.txt"]
+await spec("transfers-grouped", {}, async (env) => {
+  const { page } = env
+  const c = checker(env)
+  const consoleErrors = []
+  page.on("console", (m) => {
+    if (m.type() === "error" && !UNREACHABLE_IMAGES.includes(m.location()?.url)) consoleErrors.push(m.text().slice(0, 200))
+  })
+  let storageId
+  try {
+    await olPost("/api/fs/mkdir", { path: `${XFER_SRC}/${XFER_DIR}` }, token)
+    for (const f of XFER_FILES) {
+      const put = await fetch(OL + "/api/fs/put", {
+        method: "PUT",
+        headers: { Authorization: token, "File-Path": encodeURIComponent(`${XFER_SRC}/${XFER_DIR}/${f}`), "Content-Type": "application/octet-stream" },
+        body: `${f}\n`.repeat(64),
+      }).then((r) => r.json())
+      if (put.code !== 200) throw new Error(`put ${f}: ${put.message}`)
+    }
+    // a second storage over a folder of the first: a copy between two storages is a task
+    await olPost("/api/fs/mkdir", { path: `${MOUNT}/传输目标` }, token)
+    const made = await olPost(
+      "/api/admin/storage/create",
+      {
+        mount_path: "/传输",
+        driver: "Local",
+        order: 0,
+        cache_expiration: 0,
+        webdav_policy: "native_proxy",
+        addition: JSON.stringify({ root_folder_path: "/samples-audit/传输目标", show_hidden: true }),
+      },
+      token,
+    )
+    storageId = made?.id
+    await olPost("/api/fs/copy", { src_dir: XFER_SRC, dst_dir: "/传输", names: [XFER_DIR] }, token)
+    const mine = (list) => (list ?? []).filter((t) => (t.name ?? "").includes(XFER_DIR))
+    let done = []
+    for (let i = 0; i < 60; i++) {
+      const undone = mine(await olGet("/api/task/copy/undone", token).catch(() => []))
+      done = mine(await olGet("/api/task/copy/done", token).catch(() => []))
+      if (undone.length === 0 && done.length >= XFER_FILES.length + 1) break
+      await sleep(500)
+    }
+    c("the backend ran a task for the folder and one per file", done.length >= XFER_FILES.length + 1, done.map((t) => t.name))
+    log(`  the backend ${done.some((t) => t.group_id) ? "tags its tasks with a group" : "has no group fields (older backend)"}`)
+
+    await go(page, "/@transfers", 2500)
+    c("the five numbers are on top", await seen(page, '[data-testid="overview"]', 8000))
+    const rows = page.locator('[data-testid="task-list"] [data-testid="task-row"]', { hasText: XFER_DIR })
+    await rows.first().waitFor({ timeout: 15000 }).catch(() => {})
+    c("the folder copy is one row", (await rows.count()) === 1, await rows.locator('[data-testid="task-name"]').allTextContents())
+    const opRow = rows.first()
+    await opRow.locator('[data-testid="row-expand"]:visible').click()
+    const files = await opRow
+      .locator('[data-testid="file-panel"] [data-testid="file-row"]')
+      .first()
+      .waitFor({ timeout: 5000 })
+      .then(() => opRow.locator('[data-testid="file-panel"] [data-testid="file-row"]').allTextContents(), () => [])
+    c("its panel lists the files", XFER_FILES.every((f) => files.some((t) => t.includes(f))), files)
+    const history = page.locator('[data-testid="history-toggle"]')
+    c("the history is folded", (await history.getAttribute("aria-expanded").catch(() => null)) === "false")
+
+    // a link to one of the files' tasks opens its operation
+    const file = done.find((t) => XFER_FILES.some((f) => (t.name ?? "").includes(f))) ?? done[0]
+    await go(page, `/@transfers?task=${file?.id ?? ""}`, 2500)
+    const sheet = page.locator('[data-testid="detail-sheet"]')
+    c("?task= opens the details of its row", await sheet.waitFor({ timeout: 8000 }).then(() => true, () => false))
+    c("and leaves the address", !new URL(page.url()).searchParams.has("task"), page.url())
+    const errorToasts = await page.locator('[data-toast-kind="error"]').allTextContents()
+    c("no error toast", errorToasts.length === 0, errorToasts)
+    c("no console error", consoleErrors.length === 0, consoleErrors)
+    c("no page error", env.errors.length === 0, env.errors)
+  } finally {
+    await olPost("/api/task/copy/clear_done", {}, token).catch(() => {})
+    if (storageId !== undefined) await olPost(`/api/admin/storage/delete?id=${storageId}`, {}, token).catch(() => {})
+    await olPost("/api/fs/remove", { dir: MOUNT, names: ["传输源", "传输目标"] }, token).catch(() => {})
+  }
   c.done()
 })
 fs.writeFileSync(path.join(out, "bugs.json"), JSON.stringify(results, null, 1))

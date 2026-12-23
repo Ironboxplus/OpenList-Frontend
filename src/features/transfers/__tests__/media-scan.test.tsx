@@ -2,9 +2,12 @@ import { render, screen } from "@solidjs/testing-library"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { MediaScanJob, UnifiedTask } from "~/platform/contracts/task"
 import { mapTache, type TacheRaw } from "../adapter"
+import { groupTasks } from "../grouping"
+import { OpsContext, type Ops } from "../ops/context"
+import { TaskRow } from "../ops/TaskRow"
 import { createTransfersStore, MEDIA_MS, SLOW_MS } from "../store"
 import type { StoreDeps } from "../store"
-import { TaskCard } from "../TaskCard"
+import { summarize } from "../summary"
 
 vi.mock("~/hooks", async () => {
   const i18n = await import("@solid-primitives/i18n")
@@ -50,6 +53,27 @@ const download = (over: Partial<TacheRaw> = {}): TacheRaw => ({
 const card = (j: MediaScanJob): UnifiedTask =>
   mapTache(download({ media_scan: j }), "offline_download", true, NOW)
 
+/** The transfers page's row of the download (its operation). */
+const Row = (props: { task: UnifiedTask }) => {
+  const [g] = groupTasks([props.task])
+  const v = { id: g.id, g, s: summarize(g, NOW.getTime(), () => undefined) }
+  const ops = new Proxy({} as Ops, {
+    get: (_, k) =>
+      k === "now"
+        ? () => NOW.getTime()
+        : k === "canOpenMedia"
+          ? () => true
+          : k === "isOpen" || k === "flashing" || k === "canStopSync"
+            ? () => false
+            : () => undefined,
+  })
+  return (
+    <OpsContext.Provider value={ops}>
+      <TaskRow v={v} />
+    </OpsContext.Provider>
+  )
+}
+
 describe("a download's media scan in the task list", () => {
   it("is carried from the task list to the task", () => {
     expect(card(job()).mediaScan?.id).toBe("j1")
@@ -58,8 +82,8 @@ describe("a download's media scan in the task list", () => {
     ).toBeUndefined()
   })
 
-  it("the card says the files are being added, then what was added", () => {
-    const { unmount } = render(() => <TaskCard task={card(job())} />)
+  it("the row says the files are being added, then what was added", () => {
+    const { unmount } = render(() => <Row task={card(job())} />)
     const line = screen.getByTestId("task-media")
     expect(line.getAttribute("data-state")).toBe("adding")
     expect(line.textContent).toContain("Adding to the media library")
@@ -78,7 +102,7 @@ describe("a download's media scan in the task list", () => {
         },
       ],
     })
-    render(() => <TaskCard task={card(added)} />)
+    render(() => <Row task={card(added)} />)
     expect(screen.getByTestId("task-media").textContent).toContain(
       "Added: 新片",
     )
@@ -98,11 +122,14 @@ describe("a download's media scan in the task list", () => {
         },
       ],
     })
-    render(() => <TaskCard task={card(unsure)} />)
+    render(() => <Row task={card(unsure)} />)
     expect(screen.getByTestId("task-media").getAttribute("data-state")).toBe(
       "unrecognized",
     )
-    expect(screen.getByTestId("task-media-correct")).toBeTruthy()
+    // the row's first button is the correction
+    expect(
+      screen.getAllByTestId("row-primary")[0].getAttribute("data-action"),
+    ).toBe("correct")
   })
 })
 

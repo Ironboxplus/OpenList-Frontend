@@ -4,6 +4,7 @@ import { For, type JSX, Show } from "solid-js"
 import { useT } from "~/hooks"
 import type { SyncEvent, SyncSnapshot } from "~/platform/contracts/task"
 import { formatBytes } from "../format"
+import { PackStatsBlock } from "../PackStats"
 import { basename, dirname } from "../paths"
 import type { View } from "../sorting"
 import { StateIcon } from "./bits"
@@ -132,22 +133,6 @@ export const SyncPanel = (props: { v: View; snapshot?: SyncSnapshot }) => {
           <Count label={tk(t, "sync.matched")}>
             {tk(t, "sync.n", { n: fmtInt(c().match ?? 0) })}
           </Count>
-          <Show when={pack()}>
-            {(p) => (
-              <>
-                <Count label={tk(t, "sync.packed")}>
-                  {tk(t, "sync.pack_value", {
-                    n: fmtInt(p().packed_files ?? 0),
-                    packs: fmtInt(p().packs_written ?? p().packs ?? 0),
-                  })}
-                </Count>
-                <Count label={tk(t, "sync.pack_bytes")}>
-                  {formatBytes(p().bytes_in ?? 0)} →{" "}
-                  {formatBytes(p().bytes_out ?? 0)}
-                </Count>
-              </>
-            )}
-          </Show>
           <Count label={tk(t, "sync.checked")}>
             {fmtInt(st().checks ?? 0)} / {fmtInt(st().totalChecks ?? 0)}
           </Count>
@@ -159,6 +144,21 @@ export const SyncPanel = (props: { v: View; snapshot?: SyncSnapshot }) => {
           </Count>
         </dl>
       </section>
+      {/* small files packed or unpacked: the stage while it runs, the
+          counters and the share saved */}
+      <Show when={pack()}>
+        {(p) => (
+          <section
+            class="rounded-lg border border-[var(--card-edge)] p-3 lg:col-span-2"
+            data-testid="sync-pack"
+          >
+            <PackStatsBlock
+              stats={p()}
+              stage={snap().state === "running" ? snap().stage : undefined}
+            />
+          </section>
+        )}
+      </Show>
       <Show when={errors().length > 0}>
         <section aria-label={tk(t, "sync.errors")} class="lg:col-span-2">
           <h4 class="text-[13px] font-medium text-destructive">

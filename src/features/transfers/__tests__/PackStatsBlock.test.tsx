@@ -15,7 +15,7 @@ vi.mock("~/hooks", async () => {
   }
 })
 
-import { PackStatsBlock } from "../TaskDetail"
+import { PackStatsBlock } from "../PackStats"
 
 const stats = (over: Partial<PackStats> = {}): PackStats => ({
   packed_files: 61,

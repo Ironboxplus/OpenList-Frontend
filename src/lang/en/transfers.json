@@ -366,8 +366,6 @@
       "uploaded": "Uploaded",
       "matched": "Already the same",
       "n": "{{n}}",
-      "pack_value": "{{n}} → {{packs}} packs",
-      "pack_bytes": "Before / after packing",
       "checked": "Compared",
       "errors": "Errors",
       "errors_title": "Errors · {{n}} (rerun the whole job once it ends; files are not retried one by one)"

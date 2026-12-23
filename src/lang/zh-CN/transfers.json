@@ -366,8 +366,6 @@
       "uploaded": "实际上传",
       "matched": "两边已一致",
       "n": "{{n}} 个",
-      "pack_value": "{{n}} 个 → {{packs}} 包",
-      "pack_bytes": "打包前后",
       "checked": "已比对",
       "errors": "错误",
       "errors_title": "错误 · {{n}} 个（作业跑完后可整体重跑；单个文件不在这里重试）"

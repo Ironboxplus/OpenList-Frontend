@@ -31,6 +31,7 @@ import { useT } from "~/hooks"
 import type { SyncSnapshot } from "~/platform/contracts/task"
 import { cn } from "~/utils/cn"
 import type { View } from "../sorting"
+import { packStage } from "../pack"
 import { canStage } from "../staged"
 import { relPath } from "../summary"
 import { KindTile, Legend, Route, SegmentBar, StatusChip } from "./bits"
@@ -260,9 +261,27 @@ const SyncLine = (props: { v: View }) => {
   const b = (n: number) => (
     <b class="font-medium tabular-nums text-foreground">{fmtInt(n)}</b>
   )
+  // while small files are packed or unpacked, the line says so first
+  const stage = () =>
+    snap().state === "running" ? packStage(snap().stage) : undefined
+  const ps = () => snap().pack_stats
   return (
     <p class="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] leading-5 text-muted-foreground">
-      <Show when={snap().pack_stats?.packed_files}>
+      <Show when={stage()}>
+        {(st) => (
+          <span class="font-medium text-primary" data-testid="sync-stage">
+            {st() === "packing"
+              ? t("transfers.card.packing", {
+                  files: ps()?.packed_files ?? 0,
+                  packs: ps()?.packs_written ?? ps()?.packs ?? 0,
+                })
+              : t("transfers.card.unpacking", {
+                  files: ps()?.unpacked_files ?? 0,
+                })}
+          </span>
+        )}
+      </Show>
+      <Show when={!stage() && snap().pack_stats?.packed_files}>
         <span>
           {tk(t, "sync.packed")} {b(snap().pack_stats!.packed_files ?? 0)}{" "}
           {tk(t, "sync.packed_rest", {
