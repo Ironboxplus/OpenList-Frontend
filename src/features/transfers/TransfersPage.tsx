@@ -348,12 +348,15 @@ const TransfersPage = () => {
   // ---- ?task=<id> ---------------------------------------------------------
   // Opens the drawer of the row the task is in, once the list (and the sync
   // history, which a finished job is in) has loaded, then drops the parameter
-  // so closing the drawer does not reopen it.
+  // so closing the drawer does not reopen it. An id the list does not have
+  // waits for the history whatever its form (a finished job is found by its
+  // bare id too); loading the history always ends, so a link to nothing
+  // still goes.
   createEffect(() => {
     const raw = one(params.task)
     if (!raw || !transfers.loaded()) return
-    if (raw.startsWith("sync:") && !historyLoaded()) return
     const v = untrack(() => viewOfTask(raw))
+    if (!v && !historyLoaded()) return
     if (v) {
       if (v.s.tier === 4) setHistoryOpen(true)
       openDetail(v.id)

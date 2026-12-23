@@ -742,19 +742,34 @@ export const createTransfersStore = (deps: StoreDeps) =>
           // As the tasks are now, not when the user acted: in the five
           // seconds one may have come back to life or finished (P1-4), and
           // only one that has ended (and may) is retried.
-          const stuck = ts.filter(canRestart)
           const ended = ts.filter(canRetry)
-          if (ended.length > 0)
+          const failed = ended.filter((t) => t.state === "failed")
+          // A canceled task's context stays canceled: a plain retry fails at
+          // once unless the backend allows retrying canceled tasks (off by
+          // default), so it is restarted, which gives it a fresh one.
+          const canceled = ended.filter((t) => t.state === "canceled")
+          const stuck = ts.filter(canRestart)
+          if (failed.length > 0)
             out.failed += missed(
-              await some(type, "retry_some", ids(ended), gen),
-              ended.length,
+              await some(type, "retry_some", ids(failed), gen),
+              failed.length,
             )
-          if (stuck.length === 0) continue
-          const res = await some(type, "restart_some", ids(stuck), gen)
+          const restart = [...canceled, ...stuck]
+          if (restart.length === 0) continue
+          const res = await some(type, "restart_some", ids(restart), gen)
           if (res.kind !== "unsupported") {
-            out.failed += missed(res, stuck.length)
+            out.failed += missed(res, restart.length)
             continue
           }
+          // An older backend: a canceled task can only be retried (it runs
+          // where that backend allows retrying canceled tasks), a stuck one
+          // is canceled first.
+          if (canceled.length > 0)
+            out.failed += missed(
+              await some(type, "retry_some", ids(canceled), gen),
+              canceled.length,
+            )
+          if (stuck.length === 0) continue
           const r = await restartByCancel(type, ids(stuck), gen)
           out.failed += r.failed
           out.notStopped += r.notStopped

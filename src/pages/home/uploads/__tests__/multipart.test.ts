@@ -195,6 +195,24 @@ describe("multipart upload", () => {
     })
   })
 
+  it("a complete that never came back: ends when the storage stops moving for an hour", async () => {
+    post.mockImplementation(async (url: string) =>
+      url === "/fs/multipart/init" ? ok(session) : noAnswer,
+    )
+    put.mockResolvedValue(ok(session))
+    get.mockResolvedValue(
+      ok({ ...session, state: "receiving", storage_progress: 40 }),
+    )
+    const u = run()
+    await vi.advanceTimersByTimeAsync(2000 * (MAX_STILL_POLLS - 10))
+    expect(u.outcome()).toBeUndefined()
+    await vi.advanceTimersByTimeAsync(2000 * 20)
+    expect(u.outcome()).toMatch(/stopped moving/)
+    const asked = get.mock.calls.length
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(get.mock.calls.length).toBe(asked)
+  })
+
   it("a cancel while the server finishes stops it", async () => {
     post.mockImplementation(async (url: string) =>
       url === "/fs/multipart/init" ? ok(session) : noAnswer,

@@ -2,6 +2,8 @@
 //  - an action shows at once and is sent COMMIT_MS later unless undone, with
 //    the batch endpoints, and on an older backend without `restart_some` a
 //    stuck task is canceled and then retried;
+//  - a canceled task is restarted, not retried (its context stays canceled),
+//    and only an older backend without `restart_some` gets retry_some for it;
 //  - P1-2: "retry failed" over all types never posts to the upload endpoint
 //    (a server-side upload cannot be retried);
 //  - a waiting task's creation time stays put between polls (it was "now" at
@@ -367,6 +369,81 @@ describe("staged actions", () => {
         "cancel_some",
       ])
       expect(await h.sent).toEqual({ undone: false, failed: 0, notStopped: 1 })
+      w.store.dispose()
+    })
+  })
+
+  // A canceled task's context stays canceled: retry_some fails it at once on
+  // a backend that does not allow retrying canceled tasks (the default), so
+  // it is restarted, which gives it a fresh one.
+  describe("a canceled task", () => {
+    const canceled = (id: string) =>
+      raw({ id, state: 4, end_time: "2026-10-08T09:59:30Z" })
+
+    it("is restarted on a newer backend, never retried", async () => {
+      const w = world({ copy: { undone: [], done: [canceled("c")] } })
+      await w.store.refresh()
+      const h = w.store.stage("retry", ["copy:c"])
+      expect(h.count).toBe(1)
+      await vi.advanceTimersByTimeAsync(COMMIT_MS)
+      expect(w.some.mock.calls.map((c) => [c[1], c[2]])).toEqual([
+        ["restart_some", ["c"]],
+      ])
+      expect(await h.sent).toEqual({ undone: false, failed: 0, notStopped: 0 })
+      w.store.dispose()
+    })
+
+    it("a failed one beside it is still retried; a stuck one shares its restart", async () => {
+      const w = world({
+        copy: {
+          undone: [raw({ id: "s" })],
+          done: [failed("f"), canceled("c")],
+        },
+      })
+      await w.store.refresh()
+      w.clock.t += 61_000
+      await w.store.refresh()
+      const h = w.store.stage("retry", ["copy:s", "copy:f", "copy:c"])
+      expect(h.count).toBe(3)
+      await vi.advanceTimersByTimeAsync(COMMIT_MS)
+      expect(w.some.mock.calls.map((c) => [c[1], c[2]])).toEqual([
+        ["retry_some", ["f"]],
+        ["restart_some", ["c", "s"]],
+      ])
+      expect(await h.sent).toEqual({ undone: false, failed: 0, notStopped: 0 })
+      w.store.dispose()
+    })
+
+    it("an older backend: it is retried, a stuck one canceled and then retried", async () => {
+      const lists = {
+        copy: { undone: [raw({ id: "s" })], done: [canceled("c")] },
+      }
+      const w = world(lists)
+      w.some.mockImplementation(async (_t, op) => {
+        if (op === "restart_some") return { kind: "unsupported" }
+        if (op === "cancel_some")
+          lists.copy = {
+            undone: [],
+            done: [
+              canceled("c"),
+              raw({ id: "s", state: 4, end_time: "2026-10-08T10:01:01Z" }),
+            ],
+          }
+        return { kind: "ok", errors: {} }
+      })
+      await w.store.refresh()
+      w.clock.t += 61_000
+      await w.store.refresh()
+      const h = w.store.stage("retry", ["copy:s", "copy:c"])
+      expect(h.count).toBe(2)
+      await vi.advanceTimersByTimeAsync(COMMIT_MS + RESTART_POLL_MS * 2)
+      expect(w.some.mock.calls.map((c) => [c[1], c[2]])).toEqual([
+        ["restart_some", ["c", "s"]],
+        ["retry_some", ["c"]],
+        ["cancel_some", ["s"]],
+        ["retry_some", ["s"]],
+      ])
+      expect(await h.sent).toEqual({ undone: false, failed: 0, notStopped: 0 })
       w.store.dispose()
     })
   })

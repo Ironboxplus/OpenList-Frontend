@@ -204,8 +204,27 @@ describe("transfers page: ?task= (P1-3)", () => {
     h.setParams.length = 0
     h.ctl.setQuery({ task: "nope" })
     render(() => <TransfersPage />)
+    // in neither list: it waits for the history, then the link goes
+    await Promise.resolve()
+    expect(h.setParams).toEqual([])
+    h.ctl.finishHistory()
     await waitFor(() => expect(h.setParams).toContainEqual({ task: undefined }))
     expect(detail().getAttribute("data-open")).toBe("false")
+  })
+
+  it("opens a finished sync job from its bare id, once the history has loaded", async () => {
+    h.ctl.setQuery({ task: "j1" })
+    render(() => <TransfersPage />)
+    h.ctl.setLoaded(true)
+    await Promise.resolve()
+    // the list is in, the history is not: it waits, the link kept
+    expect(detail().getAttribute("data-open")).toBe("false")
+    expect(h.setParams).toEqual([])
+    h.ctl.setHistory([job])
+    h.ctl.finishHistory()
+    await waitFor(() => expect(detail().getAttribute("data-open")).toBe("true"))
+    expect(detail().getAttribute("data-v")).toBe("sync:j1")
+    expect(h.setParams).toContainEqual({ task: undefined })
   })
 })
 

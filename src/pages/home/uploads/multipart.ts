@@ -46,8 +46,8 @@ const MAX_FLOW_RETRIES = 400
 export const MAX_STATUS_MISSES = 90
 /**
  * Status polls in a row (2 s apart: an hour) in which the storage has not
- * moved while the complete request is still out. Past them it is not waited
- * for any longer.
+ * moved while it finishes the file, whether the complete request is still out
+ * or never came back. Past them it is not waited for any longer.
  */
 export const MAX_STILL_POLLS = 1800
 
@@ -323,6 +323,20 @@ export const MultipartUpload: Upload = async (
   // every chunk is on the server; the driver is still writing to the storage
   setUpload("status", "backending")
   setUpload("speed", 0)
+  // The storage's progress as the status polls below read it, while the
+  // complete request is out and after it never came back: once it has not
+  // moved for MAX_STILL_POLLS polls in a row it is not waited for any longer.
+  let last = -1
+  let still = 0
+  const storageAt = (p: number) => {
+    setUpload("progress", p)
+    if (p !== last) {
+      last = p
+      still = 0
+    } else if (++still >= MAX_STILL_POLLS) {
+      throw new Error("the storage stopped moving while it finished the upload")
+    }
+  }
   let settled = false
   // The complete request has its own stop: a cancel stops it, and so does
   // giving up on it below.
@@ -347,8 +361,6 @@ export const MultipartUpload: Upload = async (
   // bounded as the polling below is, not spun for ever (P2-10).
   try {
     let misses = 0
-    let still = 0
-    let last = -1
     while (!settled) {
       await sleep(2000, signal)
       if (settled) break
@@ -376,16 +388,7 @@ export const MultipartUpload: Upload = async (
       }
       if (state !== "receiving")
         throw new Error(st.data.error || `upload failed (${state})`)
-      const p = st.data.storage_progress | 0
-      setUpload("progress", p)
-      if (p !== last) {
-        last = p
-        still = 0
-      } else if (++still >= MAX_STILL_POLLS) {
-        throw new Error(
-          "the storage stopped moving while it finished the upload",
-        )
-      }
+      storageAt(st.data.storage_progress | 0)
     }
   } finally {
     signal?.removeEventListener("abort", stopComplete)
@@ -431,7 +434,7 @@ export const MultipartUpload: Upload = async (
         setUpload("progress", 100)
         return
       case "receiving":
-        setUpload("progress", st.data.storage_progress | 0)
+        storageAt(st.data.storage_progress | 0)
         continue
       default:
         throw new Error(st.data.error || `upload failed (${st.data.state})`)
