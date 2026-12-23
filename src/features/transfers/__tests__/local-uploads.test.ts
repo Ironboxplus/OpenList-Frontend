@@ -94,10 +94,12 @@ describe("in-browser uploads in the task list", () => {
     store.dispose()
   })
 
-  it("offers no action while the upload runs", () => {
+  it("offers cancel while the upload waits or runs", () => {
     const { source } = setup()
     const id = source.add(file({ status: "uploading" }), "/a")
-    expect(availableActions(mapLocalUpload(source.list()[0]))).toEqual([])
+    expect(availableActions(mapLocalUpload(source.list()[0]))).toEqual([
+      "cancel",
+    ])
     expect(id).toBeTruthy()
   })
 
@@ -113,7 +115,9 @@ describe("in-browser uploads in the task list", () => {
     expect(await store.act(tid, "retry")).toBe(true)
     expect(restart).toHaveBeenCalledWith(id)
     expect(source.list()[0]).toMatchObject({ msg: "", progress: 0 })
-    expect(await store.act(tid, "cancel")).toBe(false)
+    // waiting again: it can be stopped
+    expect(await store.act(tid, "cancel")).toBe(true)
+    expect(source.list()[0].status).toBe("canceled")
 
     expect(await store.act(tid, "delete")).toBe(true)
     expect(store.tasks()).toHaveLength(0)
@@ -134,5 +138,113 @@ describe("in-browser uploads in the task list", () => {
     await store.actBulk("all", "clear_done")
     expect(source.list().map((u) => u.id)).toEqual([running])
     store.dispose()
+  })
+})
+
+// Phase 3B (transfers redesign): each file of the panel can be stopped, and
+// the files dropped or picked together are one batch.
+describe("stopping a browser upload", () => {
+  it("cancel aborts the request the file is on and keeps it canceled", () => {
+    const { source } = setup()
+    const id = source.add(file(), "/a", vi.fn())
+    const signal = source.begin(id)!
+    source.update(id, "status", "uploading")
+    expect(signal.aborted).toBe(false)
+    expect(source.cancel([id])).toBe(1)
+    expect(signal.aborted).toBe(true)
+    // the aborted request still reports an error: the file stays canceled
+    source.update(id, "status", "error")
+    source.update(id, "msg", "canceled")
+    expect(source.list()[0]).toMatchObject({ status: "canceled", msg: "" })
+    expect(source.list()[0].endedAt).toBeDefined()
+  })
+
+  it("a file canceled while it waits its turn never starts", () => {
+    const { source } = setup()
+    const id = source.add(file(), "/a")
+    source.cancel([id])
+    expect(source.begin(id)).toBeUndefined()
+  })
+
+  it("a finished file is not canceled", () => {
+    const { source } = setup()
+    const id = source.add(file(), "/a")
+    source.update(id, "status", "success")
+    expect(source.cancel([id])).toBe(0)
+    expect(source.list()[0].status).toBe("success")
+  })
+
+  it("starting a stuck file over stops its request first", () => {
+    const { source } = setup()
+    const run = vi.fn()
+    const id = source.add(file(), "/a", run)
+    const first = source.begin(id)!
+    source.update(id, "status", "uploading")
+    expect(source.restart(id)).toBe(true)
+    expect(first.aborted).toBe(true)
+    expect(run).toHaveBeenCalledWith(id)
+    expect(source.list()[0]).toMatchObject({ status: "pending" })
+    expect(source.list()[0].startedAt).toBeUndefined()
+  })
+
+  it("a canceled file can be started over, and clearing the finished takes it", () => {
+    const { source } = setup()
+    const run = vi.fn()
+    const id = source.add(file(), "/a", run)
+    source.cancel([id])
+    const task = mapLocalUpload(source.list()[0])
+    expect(task.state).toBe("canceled")
+    expect(task.error).toBeUndefined()
+    expect(availableActions(task)).toEqual(["retry", "delete"])
+    source.clearFinished(["success", "error", "canceled"])
+    expect(source.list()).toHaveLength(0)
+  })
+})
+
+describe("a batch of browser uploads", () => {
+  it("is the group of its files' tasks", () => {
+    const { source, store } = setup()
+    const batch = { id: "b1", name: "photos", target: "/115/photos" }
+    source.add(
+      file({ path: "photos/a.jpg" }),
+      "/115/photos/a.jpg",
+      undefined,
+      batch,
+    )
+    source.add(
+      file({ path: "photos/b.jpg" }),
+      "/115/photos/b.jpg",
+      undefined,
+      batch,
+    )
+    const groups = store.tasks().map((t) => t.group)
+    expect(groups).toEqual([
+      {
+        id: "local:b1",
+        name: "photos",
+        root: "photos",
+        target: "/115/photos",
+        local: true,
+      },
+      {
+        id: "local:b1",
+        name: "photos",
+        root: "photos",
+        target: "/115/photos",
+        local: true,
+      },
+    ])
+    store.dispose()
+  })
+
+  it("a file waiting its turn has not started (it must not sort as the newest started)", () => {
+    const { source, tick } = setup()
+    const id = source.add(file(), "/a")
+    expect(mapLocalUpload(source.list()[0]).startedAt).toBeUndefined()
+    tick(5000)
+    source.begin(id)
+    const t = mapLocalUpload(source.list()[0])
+    expect(t.startedAt).toBe("2026-10-08T10:00:05.000Z")
+    expect(t.createdAt).toBe("2026-10-08T10:00:00.000Z")
   })
 })

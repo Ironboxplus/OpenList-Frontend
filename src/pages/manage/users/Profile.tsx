@@ -12,6 +12,31 @@ import { PublicKeys } from "./PublicKeys"
 import { Sessions } from "./Sessions"
 import { WebauthnCredentials } from "./Webauthnitems"
 
+/**
+ * The SSO id a popup handed back, or undefined. Only the window of this site
+ * or of its API (the backend serves the page that posts it: OP
+ * server/handles/ssologin.go ssoPostMessage, aimed at the API's origin) may
+ * bind an SSO account to the signed-in user; any other page could open this
+ * one and post an id of its choosing. Anything but `{ sso_id: "<text>" }` is
+ * ignored rather than read.
+ */
+export const ssoIdFromMessage = (
+  event: Pick<MessageEvent, "origin" | "data">,
+  apiUrl: string,
+): string | undefined => {
+  const allowed = new Set([window.location.origin])
+  try {
+    allowed.add(new URL(apiUrl || "/", window.location.href).origin)
+  } catch {
+    // an unparsable API address: this site only
+  }
+  if (!allowed.has(event.origin)) return undefined
+  const data: unknown = event.data
+  if (!data || typeof data !== "object") return undefined
+  const id = (data as { sso_id?: unknown }).sso_id
+  return typeof id === "string" && id !== "" ? id : undefined
+}
+
 const Profile = () => {
   const t = useT()
   useManageTitle("manage.sidemenu.profile")
@@ -52,11 +77,10 @@ const Profile = () => {
     saveMe(true)
   }
   const onMessage = (event: MessageEvent) => {
-    const data = event.data
-    if (data.sso_id) {
-      setMe({ ...me(), sso_id: data.sso_id })
-      saveMe(true)
-    }
+    const id = ssoIdFromMessage(event, r.getUri())
+    if (!id) return
+    setMe({ ...me(), sso_id: id })
+    saveMe(true)
   }
   window.addEventListener("message", onMessage)
   onCleanup(() => window.removeEventListener("message", onMessage))

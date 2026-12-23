@@ -27,7 +27,10 @@ export const HttpDirectUpload: Upload = async (
   overwrite: boolean,
   _rapid: boolean,
   seedOptions,
+  extra,
 ) => {
+  const signal = extra?.signal
+  if (signal?.aborted) throw new Error("canceled")
   const path = pathDir(uploadPath)
 
   // Get direct upload info from backend
@@ -70,6 +73,7 @@ export const HttpDirectUpload: Upload = async (
       method,
       uploadInfo.headers,
       setUpload,
+      signal,
     )
   } else {
     // Single upload for drivers that don't support chunking
@@ -79,8 +83,28 @@ export const HttpDirectUpload: Upload = async (
       method,
       uploadInfo.headers,
       setUpload,
+      signal,
     )
   }
+}
+
+/** Cancel stops the request: the upload ends as canceled, not as a failure. */
+const abortWith = (
+  xhr: XMLHttpRequest,
+  signal: AbortSignal | undefined,
+  reject: (e: Error) => void,
+) => {
+  if (!signal) return
+  if (signal.aborted) {
+    reject(new Error("canceled"))
+    return
+  }
+  const stop = () => xhr.abort()
+  signal.addEventListener("abort", stop, { once: true })
+  xhr.addEventListener("loadend", () =>
+    signal.removeEventListener("abort", stop),
+  )
+  xhr.addEventListener("abort", () => reject(new Error("canceled")))
 }
 
 async function uploadSingle(
@@ -89,6 +113,7 @@ async function uploadSingle(
   method: string,
   headers?: Record<string, string>,
   setUpload?: SetUpload,
+  signal?: AbortSignal,
 ): Promise<undefined> {
   const xhr = new XMLHttpRequest()
   const calcSpeed = createSpeedCalculator()
@@ -113,6 +138,7 @@ async function uploadSingle(
     xhr.addEventListener("error", () => {
       reject(new Error("Upload failed"))
     })
+    abortWith(xhr, signal, reject)
 
     xhr.open(method, uploadURL)
 
@@ -134,12 +160,14 @@ async function uploadChunked(
   method: string,
   headers?: Record<string, string>,
   setUpload?: SetUpload,
+  signal?: AbortSignal,
 ): Promise<undefined> {
   const totalChunks = Math.ceil(file.size / chunkSize)
   const calcSpeed = createSpeedCalculator()
   let uploadedBytes = 0
 
   for (let i = 0; i < totalChunks; i++) {
+    if (signal?.aborted) throw new Error("canceled")
     const start = i * chunkSize
     const end = Math.min(start + chunkSize, file.size)
     const chunk = file.slice(start, end)
@@ -170,6 +198,7 @@ async function uploadChunked(
       xhr.addEventListener("error", () => {
         reject(new Error(`Upload chunk ${i + 1} failed`))
       })
+      abortWith(xhr, signal, reject)
 
       xhr.open(method, uploadURL)
 

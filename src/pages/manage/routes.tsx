@@ -7,6 +7,8 @@ import {
   canAccess,
   manageSubPath,
   MOVED,
+  routePath,
+  SETTINGS,
   settingsForBackend,
   visibleSettings,
   type SettingPermission,
@@ -28,58 +30,95 @@ interface Route {
   backend?: BackendKind[]
 }
 
-const hide_routes: Route[] = [
+/**
+ * A page reached from another one (an editor from its list) and not listed
+ * itself. It is open to whoever may open the page it belongs to, `of`: the
+ * registry's permission of that page, so a form is never more open than its
+ * list (AUDIT 2026-12-23 P0-4: these were mounted for every signed-in user).
+ * `permission` names it where no listed page fits.
+ */
+interface HiddenRoute extends Route {
+  of?: string
+  permission?: SettingPermission
+}
+
+const hide_routes: HiddenRoute[] = [
   {
     to: "/storages/add",
+    of: "/@manage/storages",
     component: lazy(() => import("./storages/AddOrEdit")),
   },
   {
     to: "/storages/edit/:id",
+    of: "/@manage/storages",
     component: lazy(() => import("./storages/AddOrEdit")),
   },
   {
     to: "/shares/add",
+    of: "/@manage/shares",
     component: lazy(() => import("./shares/AddOrEdit")),
   },
   {
     to: "/shares/edit/:id",
+    of: "/@manage/shares",
     component: lazy(() => import("./shares/AddOrEdit")),
   },
   {
     to: "/users/add",
+    of: "/@manage/users",
     component: lazy(() => import("./users/AddOrEdit")),
   },
   {
     to: "/users/edit/:id",
+    of: "/@manage/users",
     component: lazy(() => import("./users/AddOrEdit")),
   },
   {
     to: "/metas/add",
+    of: "/@manage/metas",
     component: lazy(() => import("./metas/AddOrEdit")),
   },
   {
     to: "/metas/edit/:id",
+    of: "/@manage/metas",
     component: lazy(() => import("./metas/AddOrEdit")),
   },
   {
+    // one's own second factor (Profile's "Enable 2FA"): any signed-in user
     to: "/2fa",
+    permission: "general",
     component: lazy(() => import("./users/2fa")),
   },
   {
     to: "/plugins/add",
+    of: "/@manage/plugins",
     backend: ["ts-worker"],
     component: lazy(() => import("./plugins/AddPlugin")),
   },
   {
     to: "/plugins/config/:id",
+    of: "/@manage/plugins",
     backend: ["ts-worker"],
     component: lazy(() => import("./plugins/ConfigPlugin")),
   },
   {
+    // the storage form's helper window
     to: "/messenger",
+    of: "/@manage/storages",
     component: lazy(() => import("./messenger/Messenger")),
   },
 ]
+
+/** Who may open a hidden page: as its page, else as named, else admins. */
+export const hiddenPermission = (
+  r: Pick<HiddenRoute, "of" | "permission">,
+): SettingPermission => {
+  if (r.permission) return r.permission
+  const page = r.of
+    ? SETTINGS.find((e) => routePath(e.route) === r.of)
+    : undefined
+  return page?.permission ?? "admin"
+}
 
 /** An old address of a page that moved: it leads to the new one, in place. */
 const movedTo = (target: string) => () => <Navigate href={joinBase(target)} />
@@ -121,5 +160,12 @@ export const getRoutes = (): Route[] => {
     if (sub && !acc.has(sub))
       acc.set(sub, { to: sub, component: movedTo(target) })
   }
-  return [...acc.values(), ...hide_routes.filter((r) => availableOn(r.backend))]
+  const hidden = hide_routes
+    .filter((r) => availableOn(r.backend))
+    .map((r): Route => ({
+      to: r.to,
+      backend: r.backend,
+      component: guarded(hiddenPermission(r), r.component),
+    }))
+  return [...acc.values(), ...hidden]
 }

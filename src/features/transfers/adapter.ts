@@ -10,6 +10,8 @@ import type {
   ObjectRef,
   SyncSnapshot,
   SyncStats,
+  TaskGroup,
+  TaskInfoGroupFields,
   TaskProgress,
   TaskState,
   UnifiedError,
@@ -26,7 +28,7 @@ import {
 } from "./task-names"
 
 /** Raw item of GET /api/task/{type}/{undone|done}. */
-export interface TacheRaw {
+export interface TacheRaw extends TaskInfoGroupFields {
   id: string
   name: string
   creator: string
@@ -158,19 +160,39 @@ export const parseTaskName = (
   }
 }
 
+/** The operation a backend task says it belongs to, if the backend says. */
+export const tacheGroup = (raw: TaskInfoGroupFields): TaskGroup | undefined =>
+  raw.group_id
+    ? {
+        id: raw.group_id,
+        name: raw.group_name || undefined,
+        root: raw.group_root || undefined,
+      }
+    : undefined
+
+/**
+ * @param seenAt when this page first saw the task: its creation time when the
+ *   backend does not send one. Without it a waiting task would be "created"
+ *   anew at every poll and climb to the top of a newest-first list.
+ */
 export const mapTache = (
   raw: TacheRaw,
   type: TacheType,
   done: boolean,
   now: Date,
+  seenAt?: string,
 ): UnifiedTask => {
   const state = mapTacheState(raw.state)
   const nowIso = now.toISOString()
   const startedAt = isUsableTime(raw.start_time) ? raw.start_time : undefined
   const endedAt = isUsableTime(raw.end_time) ? raw.end_time : undefined
+  const createdAt = isUsableTime(raw.created_at)
+    ? raw.created_at
+    : (startedAt ?? seenAt ?? nowIso)
+  const group = tacheGroup(raw)
   // The backend reports no progress time: a finished task last moved when it
   // ended; for a running one the store fills in when its numbers last changed.
-  const touchedAt = endedAt ?? startedAt ?? nowIso
+  const touchedAt = endedAt ?? startedAt ?? createdAt
   const progress: TaskProgress = { updatedAt: touchedAt }
   // The backend fills NaN progress with 100, so a running task at 100 has no
   // real percentage.
@@ -202,10 +224,11 @@ export const mapTache = (
     destination,
     progress,
     error,
-    createdAt: startedAt ?? nowIso,
+    createdAt,
     startedAt,
     updatedAt: touchedAt,
     endedAt,
+    ...(group ? { group, groupId: group.id } : {}),
     ...(raw.media_scan ? { mediaScan: raw.media_scan } : {}),
     version: 1,
     correlationId: raw.id,
@@ -315,13 +338,31 @@ const LOCAL_STATE: Record<UploadStatus, TaskState> = {
   backending: "running",
   success: "succeeded",
   error: "failed",
+  canceled: "canceled",
 }
+
+/** The batch of this tab a browser upload belongs to, as the group of its task. */
+const localGroup = (u: LocalUpload): TaskGroup | undefined =>
+  u.batchId
+    ? {
+        id: `local:${u.batchId}`,
+        name: u.batchName,
+        // where the batch reads from: the folder picked on this computer (the
+        // browser knows only its name)
+        root: u.batchName,
+        target: u.batchTarget,
+        local: true,
+      }
+    : undefined
 
 /** An in-browser upload as a task (type `file.upload`, like the server-side ones). */
 export const mapLocalUpload = (u: LocalUpload): UnifiedTask => {
   const state = LOCAL_STATE[u.status]
   const createdAt = new Date(u.createdAt).toISOString()
+  const startedAt =
+    u.startedAt !== undefined ? new Date(u.startedAt).toISOString() : undefined
   const endedAt = u.endedAt ? new Date(u.endedAt).toISOString() : undefined
+  const group = localGroup(u)
   const progress: TaskProgress = {
     percent: u.progress,
     bytesTotal: u.size,
@@ -338,24 +379,26 @@ export const mapLocalUpload = (u: LocalUpload): UnifiedTask => {
     phase: u.status,
     attempt: 1,
     maxAttempts: 1,
-    retryable: state === "failed" && u.retryable,
+    retryable: (state === "failed" || state === "canceled") && u.retryable,
     source: { path: u.path },
     destination: { path: u.target },
     progress,
-    error: u.msg
-      ? {
-          code: "upload_error",
-          category: "task",
-          message: u.msg,
-          retryable: u.retryable,
-          actions: [],
-          occurredAt: endedAt ?? createdAt,
-        }
-      : undefined,
+    error:
+      u.msg && state !== "canceled"
+        ? {
+            code: "upload_error",
+            category: "task",
+            message: u.msg,
+            retryable: u.retryable,
+            actions: [],
+            occurredAt: endedAt ?? createdAt,
+          }
+        : undefined,
     createdAt,
-    startedAt: createdAt,
-    updatedAt: endedAt ?? createdAt,
+    startedAt,
+    updatedAt: endedAt ?? startedAt ?? createdAt,
     endedAt,
+    ...(group ? { group, groupId: group.id } : {}),
     version: 1,
     correlationId: u.id,
     legacy: { kind: "upload_local", id: u.id },
@@ -395,8 +438,9 @@ export const availableActions = (t: UnifiedTask): TaskAction[] => {
   const lg = t.legacy
   if (lg.kind === "sync") return t.state === "running" ? ["cancel"] : []
   if (lg.kind === "upload_local") {
-    // A browser upload cannot be aborted; a finished record can be dropped.
-    if (sectionOf(t.state) === "active") return []
+    // a waiting or running browser upload can be stopped; a finished record
+    // can be dropped, and a failed or canceled one started over
+    if (sectionOf(t.state) === "active") return ["cancel"]
     return t.retryable ? ["retry", "delete"] : ["delete"]
   }
   if (!lg.done) return ["cancel"]

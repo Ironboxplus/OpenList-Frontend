@@ -44,6 +44,43 @@ export const postTache = (
     }),
   )
 
+export type SomeOp =
+  "retry_some" | "cancel_some" | "delete_some" | "restart_some"
+
+/**
+ * What a batch action answered: the ids it could not act on (with why), or
+ * that this backend has no such action (an older one: its catch-all route
+ * answers an unknown POST with the page's HTML, a proxy may say 404 / 405).
+ */
+export type SomeResult =
+  | { kind: "ok"; errors: Record<string, string> }
+  | { kind: "unsupported" }
+  | { kind: "error"; message: string }
+
+/** POST /task/{type}/{op} with the task ids as the body. */
+export const postTacheSome = async (
+  type: TacheType,
+  op: SomeOp,
+  ids: readonly string[],
+): Promise<SomeResult> => {
+  const out = await api<Record<string, string> | null>(
+    "post",
+    `/task/${type}/${op}`,
+    { body: ids },
+  )
+  if (out.ok) {
+    const errors =
+      out.data && typeof out.data === "object" && !Array.isArray(out.data)
+        ? out.data
+        : {}
+    return { kind: "ok", errors }
+  }
+  const code = legacyCode(out.error)
+  const notApi = out.error.httpStatus === 200 && code === 0
+  if (code === 404 || code === 405 || notApi) return { kind: "unsupported" }
+  return { kind: "error", message: out.error.message }
+}
+
 export const fetchSyncList = (): Promise<Result<SyncSnapshot[] | null>> =>
   toResult(api("get", "/admin/sync/list"))
 

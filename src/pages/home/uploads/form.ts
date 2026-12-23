@@ -1,7 +1,12 @@
 import { password } from "~/store"
 import { EmptyResp } from "~/types"
 import { r } from "~/utils"
-import { seedUploadHeaders, SetUpload, Upload } from "./types"
+import {
+  batchUploadHeaders,
+  seedUploadHeaders,
+  SetUpload,
+  Upload,
+} from "./types"
 import { calculateHash } from "./util"
 export const FormUpload: Upload = async (
   uploadPath: string,
@@ -11,6 +16,7 @@ export const FormUpload: Upload = async (
   overwrite = false,
   rapid = false,
   seedOptions,
+  extra,
 ): Promise<undefined> => {
   let oldTimestamp = new Date().valueOf()
   let oldLoaded = 0
@@ -24,6 +30,7 @@ export const FormUpload: Upload = async (
     Password: password(),
     Overwrite: overwrite.toString(),
     ...seedUploadHeaders(seedOptions),
+    ...batchUploadHeaders(asTask, extra?.batch),
   }
   if (rapid) {
     setUpload("status", "hashing")
@@ -37,6 +44,7 @@ export const FormUpload: Upload = async (
   setUpload("status", "uploading")
   const resp: EmptyResp = await r.put("/fs/form", form, {
     headers: headers,
+    signal: extra?.signal,
     onUploadProgress: (progressEvent) => {
       if (progressEvent.total) {
         const complete =

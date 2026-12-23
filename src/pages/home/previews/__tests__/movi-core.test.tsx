@@ -223,6 +223,66 @@ describe("MoviCore", () => {
     expect(el.hasAttribute("startat")).toBe(false)
   })
 
+  // P0-5 (AUDIT_2026-12-23): the effect that declares each video was made
+  // after awaiting movi-player, so it had no owner: closed before movi had
+  // loaded, the component still built a player and played on, unseen
+  it("a player closed while movi-player still loads makes nothing and plays nothing", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => ({ arrayBuffer: async () => new ArrayBuffer(0) })),
+    )
+    let release!: () => void
+    registerJassubHost.mockImplementationOnce(
+      () => new Promise<void>((r) => (release = r)),
+    )
+    post.mockClear()
+    const onPlayer = vi.fn()
+    const [raw, setRaw] = createSignal("http://x/a.mkv")
+    const view = render(() => (
+      <MoviCore
+        path="/m/a.mkv"
+        rawUrl={raw()}
+        provider="Local"
+        onPlayer={onPlayer}
+      />
+    ))
+    await settle()
+    view.unmount()
+    release()
+    await settle()
+    // and a new video handed to it afterwards is not loaded either
+    setRaw("http://x/b.mkv")
+    await settle()
+    expect(onPlayer).not.toHaveBeenCalled()
+    expect(post).not.toHaveBeenCalled()
+    expect(document.querySelector("movi-player")).toBeNull()
+  })
+
+  it("unmounted while playing: the effect stops with it", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => ({ arrayBuffer: async () => new ArrayBuffer(0) })),
+    )
+    const onPlayer = vi.fn()
+    const [raw, setRaw] = createSignal("http://x/a.mkv")
+    const view = render(() => (
+      <MoviCore
+        path="/m/a.mkv"
+        rawUrl={raw()}
+        provider="Local"
+        onPlayer={onPlayer}
+      />
+    ))
+    await settle()
+    expect(onPlayer).toHaveBeenCalledTimes(1)
+    view.unmount()
+    post.mockClear()
+    setRaw("http://x/b.mkv")
+    await settle()
+    expect(post).not.toHaveBeenCalled()
+    expect(onPlayer).toHaveBeenCalledTimes(1)
+  })
+
   describe("late subtitle list", () => {
     const list = (title: string) => ({
       code: 200,

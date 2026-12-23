@@ -94,17 +94,32 @@ export const scanThisFolder = async (path: string) => {
   tellMediaScan(job)
   const began = Date.now()
   let failures = 0
-  while (mediaScanPending(job)) {
-    await sleep(Date.now() - began > SLOW_AFTER_MS ? SLOW_POLL_MS : POLL_MS)
-    const jobs = await mediaScanJobs()
-    if (!jobs.ok) {
-      if (++failures >= POLL_FAILURES) return
-      continue
+  try {
+    while (mediaScanPending(job)) {
+      await sleep(Date.now() - began > SLOW_AFTER_MS ? SLOW_POLL_MS : POLL_MS)
+      const jobs = await mediaScanJobs()
+      if (!jobs.ok) {
+        if (++failures >= POLL_FAILURES) return
+        continue
+      }
+      failures = 0
+      const next = (jobs.data?.jobs ?? []).find((j) => j.id === job.id)
+      if (!next) return // the server has forgotten it (restarted)
+      job = next
     }
-    failures = 0
-    const next = (jobs.data?.jobs ?? []).find((j) => j.id === job.id)
-    if (!next) return // the server has forgotten it (restarted)
-    job = next
+    tellMediaScan(job)
+  } finally {
+    // Whichever way the page stopped following it (the polls kept failing,
+    // the server forgot the job, a request threw), "Adding…" does not stay
+    // on screen for good (AUDIT 2026-12-23 P1-5).
+    if (mediaScanPending(job)) stopTellingMediaScan(job.id)
   }
-  tellMediaScan(job)
+}
+
+/** Takes a scan's "Adding…" toast away without telling an outcome. */
+export const stopTellingMediaScan = (jobId: string) => {
+  const shown = addingToasts.get(jobId)
+  if (shown === undefined) return
+  toast.dismiss(shown)
+  addingToasts.delete(jobId)
 }

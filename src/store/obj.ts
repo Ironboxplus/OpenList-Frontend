@@ -132,7 +132,9 @@ export const sortObjs = (orderBy: OrderBy, reverse?: boolean) => {
   )
 }
 
-export const appendObjs = (objs: Obj[]) => {
+export const appendObjs = (objs: Obj[] | null | undefined) => {
+  // the backend sends an empty page as `null` (AUDIT 2026-12-23 P0-7)
+  if (!objs?.length) return
   setObjStore(
     "objs",
     produce((prev) => prev.push(...objs)),

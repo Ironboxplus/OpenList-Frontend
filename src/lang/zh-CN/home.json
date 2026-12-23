@@ -187,6 +187,9 @@
     "backending": "后台上传中",
     "success": "成功",
     "error": "失败",
+    "canceled": "已取消",
+    "cancel": "取消",
+    "retry": "重试",
     "back": "返回上传",
     "clear_done": "清除已完成"
   },

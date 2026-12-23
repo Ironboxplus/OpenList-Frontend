@@ -1,4 +1,4 @@
-import { createEffect, on, onCleanup, onMount } from "solid-js"
+import { createEffect, createSignal, on, onCleanup, onMount } from "solid-js"
 import { useFetch } from "~/hooks"
 import { password, setShouldKeepState } from "~/store"
 import { PResp } from "~/types"
@@ -156,6 +156,8 @@ export const MoviCore = (props: MoviCoreProps) => {
       // The video's identity across a source switch (and a re-render of the
       // same video): position and paused state carry over under the same key.
       el.setAttribute("resumekey", path)
+      // a plain src of the video before would win over the ladder
+      el.removeAttribute("src")
       el.querySelectorAll("source").forEach((s) => s.remove())
       const t = document.createElement("template")
       t.innerHTML = sourceHTML
@@ -193,7 +195,7 @@ export const MoviCore = (props: MoviCoreProps) => {
     const seq = ++loadSeq
     const subtitles = loadSubtitles(path)
     const qualities = await loadQualities(path, url)
-    if (seq !== loadSeq || !host) return
+    if (seq !== loadSeq || !host || disposed) return
     const first = !player
     const el = player ?? (player = make())
     if (!first) el.removeAttribute("startat")
@@ -209,21 +211,32 @@ export const MoviCore = (props: MoviCoreProps) => {
     await addSubtitles(seq, manager, el, await subtitles)
   }
 
-  onMount(async () => {
-    await import("movi-player")
-    await registerJassubHost()
-
-    createEffect(
-      on(
-        () => [props.path, asPreview(props.rawUrl)] as const,
-        ([path, url]) => {
-          if (path && url) void load(path, url)
-        },
-      ),
-    )
+  // The element can be made once movi-player is defined. The effect that
+  // declares each video belongs to this component from the start, so it goes
+  // with it: made after an await (it was), it had no owner, outlived the
+  // component and kept loading videos into a player nobody sees, sound and
+  // all (AUDIT 2026-12-23 P0-5).
+  const [ready, setReady] = createSignal(false)
+  let disposed = false
+  onMount(() => {
+    void (async () => {
+      await import("movi-player")
+      await registerJassubHost()
+      if (!disposed) setReady(true)
+    })()
   })
 
+  createEffect(
+    on(
+      () => [ready(), props.path, asPreview(props.rawUrl)] as const,
+      ([ok, path, url]) => {
+        if (ok && path && url) void load(path, url)
+      },
+    ),
+  )
+
   onCleanup(() => {
+    disposed = true
     loadSeq++
     setShouldKeepState(false)
     subtitleManager?.destroy()

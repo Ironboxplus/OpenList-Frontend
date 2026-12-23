@@ -115,6 +115,51 @@ describe("profile", () => {
   })
 })
 
+// P0-1 (AUDIT_2026-12-23 第二部分): an SSO id comes back from the popup the
+// backend serves; a message from any other page must not bind an account,
+// and a message that is not `{ sso_id }` must not throw
+describe("profile: the SSO popup's message", () => {
+  const post = (origin: string, data: unknown) =>
+    window.dispatchEvent(new MessageEvent("message", { origin, data }))
+  const updates = () => writes().filter((c) => c.path === "/me/update")
+
+  it("a message from another site binds nothing", async () => {
+    renderPage(() => <Profile />)
+    await settle()
+    post("https://evil.example", { sso_id: "attacker" })
+    await settle()
+    expect(updates()).toHaveLength(0)
+    expect(me().sso_id).not.toBe("attacker")
+  })
+
+  it("a message without an object, or without an id, is ignored", async () => {
+    const errors: unknown[] = []
+    const onError = (e: ErrorEvent) => errors.push(e.error ?? e.message)
+    window.addEventListener("error", onError)
+    try {
+      renderPage(() => <Profile />)
+      await settle()
+      post(window.location.origin, null)
+      post(window.location.origin, "sso_id")
+      post(window.location.origin, { sso_id: 42 })
+      await settle()
+      expect(updates()).toHaveLength(0)
+      expect(errors).toEqual([])
+    } finally {
+      window.removeEventListener("error", onError)
+    }
+  })
+
+  it("the id this site's popup posts is saved", async () => {
+    renderPage(() => <Profile />)
+    await settle()
+    post(window.location.origin, { sso_id: "abc" })
+    await settle()
+    expect(updates()).toHaveLength(1)
+    expect((updates()[0].body as { sso_id: string }).sso_id).toBe("abc")
+  })
+})
+
 describe("2fa", () => {
   it("verifies the code with the generated secret", async () => {
     renderPage(() => <TwoFA />)

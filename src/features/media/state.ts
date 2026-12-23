@@ -4,6 +4,7 @@
 // lazily loaded chunk and only write into these signals.
 import { createMemo, createSignal } from "solid-js"
 import { objStore } from "~/store"
+import { onSessionEnd } from "~/store/session"
 import {
   cardsByName,
   episodeMap,
@@ -21,6 +22,8 @@ export const mediaFs = (): MediaFs | undefined => loaded()?.fs
 export const mediaPath = (): string | undefined => loaded()?.path
 export const setMediaFor = (path: string, fs: MediaFs | undefined) =>
   setLoaded(fs ? { path, fs } : undefined)
+// the last user's media of this folder is not the next user's (P0-2)
+onSessionEnd(() => setLoaded(undefined))
 
 /** The backend answered for this directory: media entries (and the editor) make sense. */
 export const mediaReady = () => loaded() !== undefined

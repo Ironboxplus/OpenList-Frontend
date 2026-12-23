@@ -13,6 +13,8 @@ import { activeNavId } from "~/features/shell/nav-items"
 import { Me, me, setMe } from "~/store"
 import { PResp } from "~/types"
 import { r, handleResp, handleRespWithoutAuthAndNotify } from "~/utils"
+import { changeToken } from "~/utils/request"
+import { endSession } from "~/store/session"
 
 const GUEST: Me = {
   id: 2,
@@ -53,13 +55,33 @@ export interface LoadMeOptions {
 export const loadMe = async (
   fetchMe: () => PResp<Me>,
   { share, quiet, onFail }: LoadMeOptions,
-) => {
+): Promise<boolean> => {
   const resp = await fetchMe()
   if (share) {
     handleRespWithoutAuthAndNotify(resp, adopt, () => adopt(GUEST))
-  } else {
-    handleResp(resp, adopt, (msg) => onFail?.(msg), true, !quiet)
+    return true
   }
+  if (resp.code !== 200) {
+    // Who was signed in is no longer known: their rights do not outlive a
+    // failed /me (AUDIT 2026-12-23 P0-2). A 401 ends the session (the token
+    // and every cache kept as the user, store/session.ts) on the way to the
+    // login page; any other failure leaves no one signed in behind the
+    // error it shows.
+    if (resp.code === 401) changeToken()
+    else endSession()
+  }
+  let ok = false
+  handleResp(
+    resp,
+    (data) => {
+      ok = true
+      adopt(data)
+    },
+    (msg) => onFail?.(msg),
+    true,
+    !quiet,
+  )
+  return ok
 }
 
 const fetchMe = (): PResp<Me> => r.get("/me")
@@ -86,16 +108,21 @@ export const SessionGate = (props: {
     on(section, async () => {
       const mine = ++seq
       const first = !ready()
-      await loadMe(props.fetchMe ?? fetchMe, {
+      const ok = await loadMe(props.fetchMe ?? fetchMe, {
         share: isShare(),
         quiet: !first,
         onFail: (msg) => mine === seq && setErr(msg),
       })
       if (mine !== seq) return
-      // A 401 sends the first load to the login page; stay on the spinner.
-      if (me().id !== undefined) {
+      // Only an answer lets the children in. A 401 is on its way to the
+      // login page (the spinner stays); another failure shows its error. The
+      // user of before is never shown again on a failed /me, background
+      // revalidation included.
+      if (ok && me().id !== undefined) {
         setErr(undefined)
         setReady(true)
+      } else {
+        setReady(false)
       }
     }),
   )

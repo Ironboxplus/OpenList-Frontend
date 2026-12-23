@@ -28,6 +28,7 @@ import {
   pathJoin,
   shareIdOf,
 } from "~/utils"
+import { onSessionEnd } from "~/store/session"
 import { useFetch } from "./useFetch"
 import { useT } from "./useT"
 import { useRouter } from "./useRouter"
@@ -49,6 +50,13 @@ export const setGlobalPage = (page: number) => {
 export const resetGlobalPage = () => {
   setGlobalPage(1)
 }
+// what was learned as one user (which paths are folders, the page, the base
+// path redirect) is not the next user's (P0-2)
+onSessionEnd(() => {
+  for (const k of Object.keys(IsDirRecord)) delete IsDirRecord[k]
+  resetGlobalPage()
+  first_fetch = true
+})
 export const usePath = () => {
   const t = useT()
   const { pathname, to, searchParams, isShare } = useRouter()
@@ -180,6 +188,7 @@ export const usePath = () => {
   // change enter a folder or turn page or load more
   // quiet: the folder stays in sight while it is listed again (a refresh), so
   // its rows change in place (features/files/files-motion.ts)
+  /** Lists a folder (a page of it); true when the listing arrived. */
   const handleFolder = async (
     path: string,
     index?: number,
@@ -188,7 +197,7 @@ export const usePath = () => {
     force?: boolean,
     onlyList = false,
     quiet = false,
-  ) => {
+  ): Promise<boolean> => {
     if (!size) {
       size = pagination.size
     }
@@ -198,12 +207,15 @@ export const usePath = () => {
     if (!onlyList && !quiet && !shouldKeepState())
       ObjStore.setState(append ? State.FetchingMore : State.FetchingObjs)
     const resp = await getObjs({ path, index, size, force })
+    let arrived = false
     handleRespWithoutNotify(
       resp,
       (data) => {
+        arrived = true
         setGlobalPage(index ?? 1)
         if (append) {
-          appendObjs(data.content)
+          // an empty page comes as `content: null` (AUDIT 2026-12-23 P0-7)
+          appendObjs(data.content ?? [])
         } else {
           ObjStore.setListing(path, data.content ?? [], data.total)
           setSingleFileShare(false)
@@ -233,8 +245,14 @@ export const usePath = () => {
               handleErr(msg, code)
             }
           }
-        : handleErr,
+        : (msg: string, code?: number) => {
+            // a page that did not come leaves what is listed in sight
+            if (append && objStore.state === State.FetchingMore)
+              ObjStore.setState(State.Folder)
+            handleErr(msg, code)
+          },
     )
+    return arrived
   }
 
   const handleErr = (msg: string, code?: number) => {
@@ -301,8 +319,14 @@ export const usePath = () => {
           force,
           quiet && page <= 1,
         )
+        // Back to as many pages as were shown. A page that does not come
+        // ends it: asking again at once would only fail again, for ever
+        // (AUDIT 2026-12-23 P0-3); its error is what handleErr recorded.
+        // So does leaving the folder, or reaching its end.
         while (globalPage < page) {
-          await loadMore()
+          if (!(await loadMore())) break
+          if (pathname() !== path) break
+          if (objStore.objs.length >= objStore.total) break
         }
       } else {
         await handlePathChange(path, globalPage, retry_pass, force, quiet)

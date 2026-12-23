@@ -1,5 +1,6 @@
 import axios from "axios"
 import { classifyAxiosError, requestPath } from "~/platform/api/classify"
+import { endSession } from "~/store/session"
 import { api, log } from "."
 import { getClientId } from "./client-id"
 import { bodyPath, getShareToken, shareIdOf } from "./share-auth"
@@ -61,9 +62,17 @@ instance.defaults.headers.common["Authorization"] =
 // Only this app's own requests carry it; WebDAV and other clients do not.
 instance.defaults.headers.common["Client-Id"] = getClientId()
 
+/**
+ * Sign in with `token`, or out without one. A token that changes hands ends
+ * the session it replaces: who was signed in and what was kept as them is
+ * forgotten (store/session.ts), whichever way the change came.
+ */
 export const changeToken = (token?: string) => {
-  instance.defaults.headers.common["Authorization"] = token ?? ""
-  localStorage.setItem("token", token ?? "")
+  const next = token ?? ""
+  const prev = String(instance.defaults.headers.common["Authorization"] ?? "")
+  instance.defaults.headers.common["Authorization"] = next
+  localStorage.setItem("token", next)
+  if (next !== prev) endSession()
 }
 
 export { instance as r }

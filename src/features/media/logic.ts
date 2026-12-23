@@ -239,6 +239,8 @@ export const createMediaClient = (
   const cache = new Lru<MediaFs>(capacity)
   const inflight = new Map<string, Promise<MediaFs | undefined>>()
   let unavailable = false
+  // bumped by reset(): an answer to a request of before is not kept
+  let generation = 0
 
   const get = (path: string): Promise<MediaFs | undefined> => {
     const key = normPath(path)
@@ -247,8 +249,10 @@ export const createMediaClient = (
     if (hit) return Promise.resolve(hit)
     const pending = inflight.get(key)
     if (pending) return pending
+    const asked = generation
     const p = fetchFs(key)
       .then((out) => {
+        if (asked !== generation) return undefined
         if (out.ok) {
           cache.set(key, out.data)
           return out.data
@@ -257,7 +261,9 @@ export const createMediaClient = (
         return undefined
       })
       .catch(() => undefined)
-      .finally(() => inflight.delete(key))
+      .finally(() => {
+        if (inflight.get(key) === p) inflight.delete(key)
+      })
     inflight.set(key, p)
     return p
   }
@@ -269,6 +275,13 @@ export const createMediaClient = (
       path === undefined ? cache.clear() : cache.delete(normPath(path)),
     isUnavailable: () => unavailable,
     size: () => cache.size,
+    /** Forget everything, the "no media library" verdict too (another user). */
+    reset: () => {
+      generation++
+      cache.clear()
+      inflight.clear()
+      unavailable = false
+    },
   }
 }
 

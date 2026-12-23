@@ -13,6 +13,7 @@ import {
   mapTache,
   sectionOf,
   sortTasks,
+  TACHE_OPS,
   TACHE_TYPES,
   tacheTypesOf,
   type FilterKey,
@@ -20,8 +21,17 @@ import {
   type TacheType,
   type TaskAction,
 } from "./adapter"
+import type { SomeOp, SomeResult } from "./api"
 import type { LocalUploads, UploadStatus } from "./local-uploads"
 import { createStallTracker } from "./stall"
+import {
+  applyStaged,
+  canRestart,
+  canStage,
+  COMMIT_MS,
+  type Staged,
+  type StagedAction,
+} from "./staged"
 
 export const FAST_MS = 2000
 export const SLOW_MS = 15000
@@ -38,6 +48,12 @@ const SEEN_KEY = "transfers-seen-failed"
 const SEEN_CAP = 500
 /** A finished task older than this is history, not something that just happened. */
 const RECENT_MS = 2 * 60 * 1000
+/**
+ * An older backend cannot restart a running task: it is canceled, and retried
+ * once it has stopped, looked at this often, this many times.
+ */
+export const RESTART_POLL_MS = 1000
+export const RESTART_POLLS = 10
 
 interface Result<T> {
   code: number
@@ -55,6 +71,15 @@ export interface StoreDeps {
     action: TaskAction,
     tid?: string,
   ) => Promise<Result<unknown>>
+  /**
+   * The batch actions (`retry_some`, `cancel_some`, `delete_some`, and on a
+   * newer backend `restart_some`). Without it each task is posted on its own.
+   */
+  postTacheSome?: (
+    type: TacheType,
+    op: SomeOp,
+    ids: readonly string[],
+  ) => Promise<SomeResult>
   fetchSyncList: () => Promise<Result<SyncSnapshot[] | null>>
   fetchSyncHistory: () => Promise<Result<SyncSnapshot[] | null>>
   fetchSyncJob: (id: string) => Promise<Result<SyncSnapshot>>
@@ -64,7 +89,7 @@ export interface StoreDeps {
   /** Uploads running in this tab; merged into the task list as they are. */
   localUploads?: Pick<
     LocalUploads,
-    "list" | "restart" | "remove" | "clearFinished"
+    "list" | "restart" | "remove" | "clearFinished" | "cancel"
   >
   notifyError: (msg: string) => void
   info: (msg: string) => void
@@ -119,13 +144,20 @@ export const createTransfersStore = (deps: StoreDeps) =>
     const [detailId, setDetailId] = createSignal<string>()
     const [detail, setDetail] = createSignal<UnifiedTask>()
     const stall = createStallTracker()
+    // When this page first saw each backend task: the creation time of a task
+    // whose backend does not send one (it must not be "now" at every poll).
+    const firstSeen = new Map<string, string>()
+    // Actions shown before they are sent (see ./staged.ts).
+    const [staged, setStaged] = createSignal<Staged[]>([])
+    let stagedSeq = 0
 
     // Not polled: the source is reactive, so these follow the upload at once.
     const localTasks = createMemo(() =>
       (deps.localUploads?.list() ?? []).map(mapLocalUpload),
     )
 
-    const tasks = createMemo(() => {
+    /** Every task as the server and this tab report it. */
+    const rawTasks = createMemo(() => {
       const all: UnifiedTask[] = []
       const ids = new Set<string>()
       // A task can sit in both lists for one poll; the undone copy is fresher.
@@ -141,8 +173,10 @@ export const createTransfersStore = (deps: StoreDeps) =>
           all.push(t)
         }
       }
-      return sortTasks(all)
+      return all
     })
+    /** ... drawn as the actions not yet sent will leave them. */
+    const tasks = createMemo(() => sortTasks(applyStaged(rawTasks(), staged())))
     const activeCount = createMemo(
       () => tasks().filter((t) => sectionOf(t.state) === "active").length,
     )
@@ -175,9 +209,11 @@ export const createTransfersStore = (deps: StoreDeps) =>
           continue
         if (reported.has(t.id)) continue
         // A listing that failed on the first load can surface old finished
-        // tasks later; only tasks that ended recently count as news.
+        // tasks later; only tasks that ended recently count as news. One
+        // without an end time is news only when it was seen unfinished.
         const age = deps.now().getTime() - Date.parse(t.endedAt ?? "")
-        if (age >= RECENT_MS) continue
+        if (Number.isFinite(age) ? age >= RECENT_MS : prev === undefined)
+          continue
         reported.add(t.id)
         try {
           deps.onSucceeded?.(t)
@@ -274,12 +310,23 @@ export const createTransfersStore = (deps: StoreDeps) =>
         TACHE_TYPES.map((type) => [type, byType[type].map(stall.stamp)]),
       ) as Record<TacheType, UnifiedTask[]>
 
+    const seenAt = (id: string, now: Date) => {
+      let at = firstSeen.get(id)
+      if (at === undefined) {
+        at = now.toISOString()
+        firstSeen.set(id, at)
+      }
+      return at
+    }
     const mapList = (
       type: TacheType,
       list: TacheRaw[] | null,
       isDone: boolean,
       now: Date,
-    ) => (list ?? []).map((raw) => mapTache(raw, type, isDone, now))
+    ) =>
+      (list ?? []).map((raw) =>
+        mapTache(raw, type, isDone, now, seenAt(`${type}:${raw.id}`, now)),
+      )
 
     const fetchSide = async (isDone: boolean, now: Date) => {
       const results = await Promise.all(
@@ -481,6 +528,7 @@ export const createTransfersStore = (deps: StoreDeps) =>
         const local = deps.localUploads
         if (!local) return false
         if (action === "retry") return local.restart(task.legacy.id)
+        if (action === "cancel") return local.cancel([task.legacy.id]) > 0
         if (action !== "delete") return false
         local.remove([task.legacy.id])
         return true
@@ -503,7 +551,7 @@ export const createTransfersStore = (deps: StoreDeps) =>
     }
 
     const CLEARS: Partial<Record<TaskAction, UploadStatus[]>> = {
-      clear_done: ["success", "error"],
+      clear_done: ["success", "error", "canceled"],
       clear_succeeded: ["success"],
     }
     /** The bulk actions the in-browser uploads can do themselves. */
@@ -519,14 +567,21 @@ export const createTransfersStore = (deps: StoreDeps) =>
       }
     }
 
-    /** Bulk actions (clear / retry failed) over every type of a filter chip. */
+    /**
+     * Bulk actions (clear / retry failed) over every type of a filter chip that
+     * has the action: a server-side upload cannot be retried (the file came
+     * through the request), so "retry failed" never reaches its endpoint.
+     */
     const actBulk = async (
       key: FilterKey,
       action: TaskAction,
     ): Promise<boolean> => {
       let all = true
       if (key === "all" || key === "upload") bulkLocal(action)
-      for (const type of tacheTypesOf(key)) {
+      const types = tacheTypesOf(key).filter((t) =>
+        TACHE_OPS[t].includes(action),
+      )
+      for (const type of types) {
         try {
           all = report(await deps.postTache(type, action)) && all
         } catch (e) {
@@ -535,6 +590,182 @@ export const createTransfersStore = (deps: StoreDeps) =>
       }
       await refresh({ full: true })
       return all
+    }
+
+    // ---- staged actions: on screen now, sent after COMMIT_MS, undoable ------
+    const stagedTimers = new Map<number, ReturnType<typeof setTimeout>>()
+    const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))
+
+    /**
+     * One batch action on some tasks of one type. A backend without the batch
+     * endpoints (or deps without them) gets one request per task; only
+     * `restart_some` has no such way and answers "unsupported".
+     */
+    const some = async (
+      type: TacheType,
+      op: SomeOp,
+      ids: string[],
+    ): Promise<SomeResult> => {
+      if (deps.postTacheSome) {
+        const res = await deps.postTacheSome(type, op, ids)
+        if (res.kind !== "unsupported" || op === "restart_some") return res
+      } else if (op === "restart_some") return { kind: "unsupported" }
+      const single = op.slice(0, -"_some".length) as TaskAction
+      const errors: Record<string, string> = {}
+      for (const id of ids) {
+        try {
+          const r = await deps.postTache(type, single, id)
+          if (r.code !== 200) errors[id] = r.message || `HTTP ${r.code}`
+        } catch (e) {
+          errors[id] = e instanceof Error ? e.message : String(e)
+        }
+      }
+      return { kind: "ok", errors }
+    }
+
+    /** Tell what a batch action could not do; returns how many tasks it missed. */
+    const missed = (res: SomeResult, asked: number): number => {
+      if (res.kind === "error") {
+        deps.notifyError(res.message)
+        return asked
+      }
+      if (res.kind !== "ok") return 0
+      const why = new Set(Object.values(res.errors))
+      for (const msg of why) deps.notifyError(msg)
+      return Object.keys(res.errors).length
+    }
+
+    /**
+     * An older backend cannot restart a running task in one go: it is
+     * canceled, and once it has stopped, retried. Returns how many had not
+     * stopped in time (they stay canceled, to be retried by hand).
+     */
+    const restartByCancel = async (
+      type: TacheType,
+      ids: string[],
+    ): Promise<{ failed: number; notStopped: number }> => {
+      const failed = missed(await some(type, "cancel_some", ids), ids.length)
+      const key = (id: string) => `${type}:${id}`
+      const state = (id: string) =>
+        untrack(rawTasks).find((t) => t.id === key(id))?.state
+      let stopped: string[] = []
+      for (let i = 0; i < RESTART_POLLS; i++) {
+        await sleep(RESTART_POLL_MS)
+        await refresh({ full: true })
+        stopped = ids.filter((id) => {
+          const st = state(id)
+          return st !== undefined && sectionOf(st) !== "active"
+        })
+        if (stopped.length === ids.length) break
+      }
+      const retried =
+        stopped.length > 0
+          ? missed(await some(type, "retry_some", stopped), stopped.length)
+          : 0
+      return {
+        failed: failed + retried,
+        notStopped: ids.length - stopped.length,
+      }
+    }
+
+    const commitStaged = async (seq: number): Promise<StageOutcome> => {
+      stagedTimers.delete(seq)
+      const s = untrack(staged).find((x) => x.seq === seq)
+      const out: StageOutcome = { undone: false, failed: 0, notStopped: 0 }
+      if (!s) return out
+      const list = untrack(rawTasks).filter((t) => s.ids.has(t.id))
+      const local = deps.localUploads
+      const localIds = list.flatMap((t) =>
+        t.legacy.kind === "upload_local" ? [t.legacy.id] : [],
+      )
+      if (local && localIds.length > 0) {
+        if (s.action === "cancel") local.cancel(localIds)
+        else if (s.action === "delete") local.remove(localIds)
+        else for (const id of localIds) local.restart(id)
+      }
+      const byType = new Map<TacheType, UnifiedTask[]>()
+      for (const t of list) {
+        if (t.legacy.kind !== "tache" || !isTacheType(t.legacy.tacheType))
+          continue
+        const type = t.legacy.tacheType
+        byType.set(type, [...(byType.get(type) ?? []), t])
+      }
+      try {
+        for (const [type, ts] of byType) {
+          const ids = (xs: UnifiedTask[]) => xs.map((t) => t.correlationId)
+          if (s.action !== "retry") {
+            const op = s.action === "cancel" ? "cancel_some" : "delete_some"
+            out.failed += missed(await some(type, op, ids(ts)), ts.length)
+            continue
+          }
+          const stuck = ts.filter(canRestart)
+          const ended = ts.filter((t) => !canRestart(t))
+          if (ended.length > 0)
+            out.failed += missed(
+              await some(type, "retry_some", ids(ended)),
+              ended.length,
+            )
+          if (stuck.length === 0) continue
+          const res = await some(type, "restart_some", ids(stuck))
+          if (res.kind !== "unsupported") {
+            out.failed += missed(res, stuck.length)
+            continue
+          }
+          const r = await restartByCancel(type, ids(stuck))
+          out.failed += r.failed
+          out.notStopped += r.notStopped
+        }
+      } catch (e) {
+        report(undefined, e)
+        out.failed += list.length
+      }
+      await refresh({ full: true })
+      setStaged((xs) => xs.filter((x) => x.seq !== seq))
+      return out
+    }
+
+    /**
+     * Retry, cancel or remove tasks: the list shows it at once, the server is
+     * told `delayMs` later unless `undo` comes first. Only the tasks the
+     * action applies to are taken (see canStage); `count` says how many.
+     */
+    const stage = (
+      action: StagedAction,
+      taskIds: readonly string[],
+      delayMs = COMMIT_MS,
+    ): StagedHandle => {
+      const current = untrack(tasks)
+      const ids = new Set(
+        taskIds.filter((id) => {
+          const t = current.find((x) => x.id === id)
+          return !!t && canStage(t, action)
+        }),
+      )
+      if (ids.size === 0) {
+        const none = { undone: false, failed: 0, notStopped: 0 }
+        return { count: 0, undo: () => false, sent: Promise.resolve(none) }
+      }
+      const seq = ++stagedSeq
+      setStaged((xs) => [...xs, { seq, action, ids, at: deps.now().getTime() }])
+      let settle!: (o: StageOutcome) => void
+      const sent = new Promise<StageOutcome>((r) => (settle = r))
+      stagedTimers.set(
+        seq,
+        setTimeout(() => void commitStaged(seq).then(settle), delayMs),
+      )
+      return {
+        count: ids.size,
+        undo: () => {
+          const timer = stagedTimers.get(seq)
+          if (timer === undefined) return false
+          clearTimeout(timer)
+          stagedTimers.delete(seq)
+          setStaged((xs) => xs.filter((x) => x.seq !== seq))
+          settle({ undone: true, failed: 0, notStopped: 0 })
+          return true
+        },
+        sent,
+      }
     }
 
     /** Forget everything: used on logout so the next user starts clean. */
@@ -552,7 +783,11 @@ export const createTransfersStore = (deps: StoreDeps) =>
       undoneSinceDone = DONE_EVERY - 1
       infoLogged = false
       stall.clear()
-      deps.localUploads?.clearFinished(["success", "error"])
+      firstSeen.clear()
+      for (const s of stagedTimers.values()) clearTimeout(s)
+      stagedTimers.clear()
+      setStaged([])
+      deps.localUploads?.clearFinished(["success", "error", "canceled"])
       lastState.clear()
       reported.clear()
       failedReported.clear()
@@ -601,6 +836,7 @@ export const createTransfersStore = (deps: StoreDeps) =>
 
     return {
       tasks,
+      stage,
       activeCount,
       mediaPending,
       failedUnseenCount,
@@ -624,3 +860,19 @@ export const createTransfersStore = (deps: StoreDeps) =>
   })
 
 export type TransfersStore = ReturnType<typeof createTransfersStore>
+
+/** What a staged action came to once it was sent (or taken back). */
+export interface StageOutcome {
+  undone: boolean
+  /** Tasks the server said it could not act on (each reason was told). */
+  failed: number
+  /** Running tasks an older backend had not stopped in time to restart them. */
+  notStopped: number
+}
+
+export interface StagedHandle {
+  count: number
+  /** Take the action back; false once it has been sent. */
+  undo: () => boolean
+  sent: Promise<StageOutcome>
+}

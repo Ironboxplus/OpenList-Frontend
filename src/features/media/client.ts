@@ -17,6 +17,7 @@ import {
   relativeTo,
 } from "./adapt"
 import { baseName, createMediaClient, normPath } from "./logic"
+import { onSessionEnd } from "~/store/session"
 import type {
   MediaCandidate,
   MediaEpisode,
@@ -110,6 +111,8 @@ export const mediaClient = createMediaClient(async (path) => {
     },
   }
 })
+// what one user may see of the libraries is not the next user's (P0-2)
+onSessionEnd(() => mediaClient.reset())
 
 export interface EditorOutcome<T> {
   ok: boolean

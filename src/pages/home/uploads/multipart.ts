@@ -38,8 +38,29 @@ const INFLIGHT = 3
 // only happen when the storage uplink is genuinely slower than the client —
 // be patient rather than declaring a large upload dead
 const MAX_FLOW_RETRIES = 400
+/**
+ * Status polls in a row that get no answer while the storage finishes the
+ * file (2 s apart: three minutes). Past them the page has lost the server
+ * and says so, instead of asking for ever (AUDIT 2026-12-23 P0-6).
+ */
+export const MAX_STATUS_MISSES = 90
 
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+const canceled = () => new Error("canceled")
+
+/** A pause that a cancel cuts short (it then throws "canceled"). */
+const sleep = (ms: number, signal?: AbortSignal) =>
+  new Promise<void>((resolve, reject) => {
+    if (signal?.aborted) return reject(canceled())
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", stop)
+      resolve()
+    }, ms)
+    const stop = () => {
+      clearTimeout(timer)
+      reject(canceled())
+    }
+    signal?.addEventListener("abort", stop, { once: true })
+  })
 
 // request.ts's error interceptor RESOLVES transport failures into a bare
 // {code, message}: no numeric code for a network error, the HTTP status for a
@@ -73,7 +94,9 @@ export const MultipartUpload: Upload = async (
   overwrite = false,
   rapid = false,
   seedOptions,
+  extra,
 ): Promise<Error | undefined> => {
+  const signal = extra?.signal
   // a single-chunk multipart upload costs 3 requests where Stream costs 1,
   // and small files pass CDN body limits anyway — silently fall back
   const fallbackThreshold =
@@ -87,6 +110,7 @@ export const MultipartUpload: Upload = async (
       overwrite,
       rapid,
       seedOptions,
+      extra,
     )
   }
 
@@ -122,11 +146,11 @@ export const MultipartUpload: Upload = async (
   let initResp: InitResp | undefined
   for (let i = 0; ; i++) {
     initResp = await mpRequest<InitResp>(
-      r.post("/fs/multipart/init", undefined, { headers: initHeaders }),
+      r.post("/fs/multipart/init", undefined, { headers: initHeaders, signal }),
     )
     if (initResp) break
     if (i >= 2) throw new Error("multipart init failed: network error")
-    await sleep(1000 * (i + 1))
+    await sleep(1000 * (i + 1), signal)
   }
   if (initResp!.code !== 200) {
     throw new Error(initResp!.message)
@@ -143,6 +167,7 @@ export const MultipartUpload: Upload = async (
       overwrite,
       rapid,
       seedOptions,
+      extra,
     )
   }
   const uploadId = session.upload_id
@@ -194,6 +219,7 @@ export const MultipartUpload: Upload = async (
     let flowRetries = 0
     for (;;) {
       if (completedEarly || fatal) return
+      if (signal?.aborted) throw canceled()
       // a transport failure (network hiccup, CDN-level rejection) yields
       // undefined — the probe below decides between resending and giving up
       const resp = await mpRequest<SnapResp>(
@@ -203,6 +229,7 @@ export const MultipartUpload: Upload = async (
             "X-Chunk-Index": idx,
             "Content-Type": "application/octet-stream",
           },
+          signal,
           onUploadProgress: (e: any) => {
             inflightLoaded[idx] = e.loaded ?? 0
             report()
@@ -226,7 +253,7 @@ export const MultipartUpload: Upload = async (
         // mid-flight; the early server response surfaces as a network error —
         // ask the session before assuming the network actually failed
         const st = await mpRequest<SnapResp>(
-          r.get(`/fs/multipart/status?upload_id=${uploadId}`),
+          r.get(`/fs/multipart/status?upload_id=${uploadId}`, { signal }),
         )
         if (
           (st?.code === 200 && st.data.state === "completed") ||
@@ -243,7 +270,7 @@ export const MultipartUpload: Upload = async (
       if (flowRetries > MAX_FLOW_RETRIES) {
         throw new Error(`chunk ${idx} stalled: the storage cannot keep up`)
       }
-      await sleep(resp ? 800 : Math.min(1200 * flowRetries, 4800))
+      await sleep(resp ? 800 : Math.min(1200 * flowRetries, 4800), signal)
     }
   }
 
@@ -277,6 +304,15 @@ export const MultipartUpload: Upload = async (
   if (fatal) {
     throw fatal
   }
+  if (completedEarly) {
+    // Rapid upload finished the session on the server while chunks were
+    // going: the file is there and the session is gone. Completing it again
+    // answered 404, and a finished upload was reported failed (AUDIT
+    // 2026-12-23 P0-6).
+    setUpload("speed", 0)
+    setUpload("progress", 100)
+    return
+  }
 
   // every chunk is on the server; the driver is still writing to the storage
   setUpload("status", "backending")
@@ -287,6 +323,7 @@ export const MultipartUpload: Upload = async (
   const completePromise: Promise<SnapResp | undefined> = mpRequest<SnapResp>(
     r.post("/fs/multipart/complete", undefined, {
       headers: { "X-Upload-Id": uploadId },
+      signal,
     }),
   )
     .catch(() => undefined)
@@ -295,10 +332,10 @@ export const MultipartUpload: Upload = async (
     })
 
   while (!settled) {
-    await sleep(2000)
+    await sleep(2000, signal)
     if (settled) break
     const st = await mpRequest<SnapResp>(
-      r.get(`/fs/multipart/status?upload_id=${uploadId}`),
+      r.get(`/fs/multipart/status?upload_id=${uploadId}`, { signal }),
     )
     if (st?.code === 200 && st.data.state === "receiving") {
       setUpload("progress", st.data.storage_progress | 0)
@@ -306,21 +343,30 @@ export const MultipartUpload: Upload = async (
   }
   const fin = await completePromise
   if (fin) {
-    if (fin.code !== 200) {
+    // 404: the session was reaped, which happens right after it completed
+    // (the same reading as the status poll below)
+    if (fin.code !== 200 && fin.code !== 404) {
       throw new Error(fin.message)
     }
     setUpload("progress", 100)
     return
   }
   // the complete request never came back — poll the session to its end
-  for (;;) {
-    await sleep(2000)
+  for (let misses = 0; ;) {
+    await sleep(2000, signal)
     const st = await mpRequest<SnapResp>(
-      r.get(`/fs/multipart/status?upload_id=${uploadId}`),
+      r.get(`/fs/multipart/status?upload_id=${uploadId}`, { signal }),
     )
     if (!st) {
-      continue // transient blip while the driver finishes — keep polling
+      // a blip while the driver finishes is waited out; a server gone for
+      // good is not waited for for ever
+      if (++misses >= MAX_STATUS_MISSES)
+        throw new Error(
+          "lost contact with the server while it finished the upload",
+        )
+      continue
     }
+    misses = 0
     if (st.code === 404) {
       // completed sessions are removed right after they are reaped; with all
       // chunks acknowledged this means the upload finished

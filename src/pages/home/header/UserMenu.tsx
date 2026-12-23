@@ -7,8 +7,8 @@ import { TbSettings } from "solid-icons/tb"
 import { AnchorWithBase } from "~/components"
 import { useFetch, useRouter, useT } from "~/hooks"
 import { getMainColor, me } from "~/store"
-import { PResp } from "~/types"
-import { changeToken, handleResp, loginUrlFor, notify, r } from "~/utils"
+import { loginUrlFor, notify } from "~/utils"
+import { signOut } from "~/features/shell/account"
 import { userMenuEntries, type UserMenuEntryId } from "./user-menu"
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "~/components/overlay"
 import { Button } from "~/components/ui/button"
@@ -22,15 +22,12 @@ const entryIcons: Record<UserMenuEntryId, typeof CgProfile> = {
 export const UserMenu = () => {
   const t = useT()
   const { to } = useRouter()
-  const [logOutLoading, logOutReq] = useFetch((): PResp<any> =>
-    r.get("/auth/logout"),
-  )
+  // the one way out (features/shell/account.ts): the session ends here
+  // whatever the server answers
+  const [logOutLoading, logOutReq] = useFetch(signOut)
   const logOut = async () => {
-    handleResp(await logOutReq(), () => {
-      changeToken()
-      notify.success(t("manage.logout_success"))
-      to(loginUrlFor(location))
-    })
+    if (await logOutReq()) notify.success(t("manage.logout_success"))
+    to(loginUrlFor(location))
   }
 
   const entries = () => userMenuEntries(me())

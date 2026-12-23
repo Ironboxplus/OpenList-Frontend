@@ -1,6 +1,7 @@
 import { shouldKeepState, ObjStore, objStore, State } from "~/store/obj"
 import { getGlobalPage, setGlobalPage } from "~/hooks"
 import { encodePath } from "~/utils"
+import { onSessionEnd } from "./session"
 
 interface History {
   obj: object
@@ -9,6 +10,8 @@ interface History {
 }
 
 export const HistoryMap = new Map<string, History>()
+// listings seen as one user are not shown to the next (P0-2)
+onSessionEnd(() => HistoryMap.clear())
 
 const waitForNextFrame = () => {
   return new Promise((resolve) => setTimeout(resolve))

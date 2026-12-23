@@ -294,6 +294,8 @@
     "backending": "Uploading on the server",
     "success": "Success",
     "error": "Error",
+    "canceled": "Canceled",
+    "cancel": "Cancel",
     "back": "Back to Upload",
     "clear_done": "Clear Done",
     "retry": "Retry",

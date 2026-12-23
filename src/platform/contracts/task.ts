@@ -208,6 +208,36 @@ export type LegacyInfo =
   /** A file this browser tab is uploading; `id` is the record's id in the local source. */
   | { kind: "upload_local"; id: string }
 
+/**
+ * The fields a newer backend adds to TaskInfo (GET /api/task/{type}/{undone,
+ * done}) so the tasks of one user operation can be shown as one. All optional:
+ * an older backend sends none of them.
+ */
+export interface TaskInfoGroupFields {
+  /** Shared by every task one operation created (a folder copy, a batch upload). */
+  group_id?: string
+  group_name?: string
+  /** Where the operation reads from; empty for offline downloads and uploads. */
+  group_root?: string
+  /** When the task was created (ISO 8601); a queued task has no start time yet. */
+  created_at?: string
+}
+
+/**
+ * The operation a task belongs to: from the backend's group fields, or for an
+ * upload of this tab, from the batch of files dropped or picked together.
+ * `root` is only ever where the operation reads from; `target` is where this
+ * tab's batch goes (a server task tells it by its own destination).
+ */
+export interface TaskGroup {
+  id: string
+  name?: string
+  root?: string
+  target?: string
+  /** A batch of this browser tab (the source is the user's computer). */
+  local?: boolean
+}
+
 export interface UnifiedTask {
   id: string
   type: string
@@ -215,6 +245,7 @@ export interface UnifiedTask {
   phase: string
   parentId?: string
   groupId?: string
+  group?: TaskGroup
   creatorId?: string
   ownerNode?: string
   attempt: number
@@ -225,6 +256,10 @@ export interface UnifiedTask {
   progress: TaskProgress
   checkpoint?: unknown
   error?: UnifiedError
+  /**
+   * When the task was created; from an old backend that does not say, when
+   * this page first saw it. Never a start time: see `startedAt`.
+   */
   createdAt: string
   startedAt?: string
   updatedAt: string

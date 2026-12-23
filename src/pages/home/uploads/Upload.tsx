@@ -16,9 +16,12 @@ import { bus, getFileSize, notify, pathJoin } from "~/utils"
 import { asyncPool } from "~/utils/async_pool"
 import {
   isFinishedUpload,
+  isLiveUpload,
   localUploads,
+  type LocalBatch,
 } from "~/features/transfers/local-uploads"
 import { UploadFileProps, StatusBadge } from "./types"
+import { batchOf } from "./batch"
 import { File2Upload } from "./util"
 import { filesOfDrop } from "./drop"
 import { SelectWrapper } from "~/components"
@@ -26,7 +29,9 @@ import { getUploads } from "./uploads"
 import { acceptUploads, takeUploadIntent } from "./upload-intent"
 import { SeedFormat, SeedHashAlgorithm, SeedHashMatrix } from "~/types"
 
-const UploadFile = (props: UploadFileProps & { onRetry?: () => void }) => {
+const UploadFile = (
+  props: UploadFileProps & { onRetry?: () => void; onCancel?: () => void },
+) => {
   const t = useT()
   return (
     <div
@@ -42,7 +47,22 @@ const UploadFile = (props: UploadFileProps & { onRetry?: () => void }) => {
           <p>{getFileSize(props.speed)}/s</p>
         </div>
         <div class="flex flex-row items-center gap-x-2">
-          <Show when={props.status === "error" && props.onRetry}>
+          <Show when={isLiveUpload(props.status) && props.onCancel}>
+            <Button
+              variant="subtle"
+              size="xs"
+              data-testid="upload-cancel"
+              onClick={() => props.onCancel?.()}
+            >
+              {t("home.upload.cancel")}
+            </Button>
+          </Show>
+          <Show
+            when={
+              (props.status === "error" || props.status === "canceled") &&
+              props.onRetry
+            }
+          >
             <Button
               variant="subtle"
               size="xs"
@@ -115,6 +135,8 @@ const Upload = () => {
     setUploading(true)
     // The folder is fixed when the files are added, not when each one starts.
     const dir = pathname()
+    // what was dropped or picked together is one operation (one batch)
+    const batch = batchOf(files, dir)
     const queued = files.map((file) => {
       const upload = File2Upload(file)
       const target = pathJoin(dir, upload.path)
@@ -122,18 +144,24 @@ const Upload = () => {
       const id = localUploads.add(
         upload,
         target,
-        (id) => void handleFile(id, file, target),
+        (id) => void handleFile(id, file, target, batch),
+        batch,
       )
       return { id, file, target }
     })
     for await (const ms of asyncPool(3, queued, ({ id, file, target }) =>
-      handleFile(id, file, target),
+      handleFile(id, file, target, batch),
     )) {
       console.log(ms)
     }
-    refresh()
+    // only the folder the files went to, and only while it is still the one
+    // shown: the user may have moved on while they uploaded
+    const stillHere = () => pathname() === dir
+    if (stillHere()) refresh()
     // 再次延迟刷新一次，以便能看到后端异步生成的 BT 文件（如 189/189pc 驱动的 .cas.torrent）
-    setTimeout(() => refresh(undefined, true), 5000)
+    setTimeout(() => {
+      if (stillHere()) refresh(undefined, true)
+    }, 5000)
   }
 
   // All upload methods are available by default
@@ -181,9 +209,19 @@ const Upload = () => {
       [algorithm]: { ...current[algorithm], [scope]: checked },
     }))
   }
-  const handleFile = async (id: string, file: File, uploadPath: string) => {
-    const setUpload = (key: keyof UploadFileProps, value: any) =>
-      localUploads.update(id, key, value)
+  const handleFile = async (
+    id: string,
+    file: File,
+    uploadPath: string,
+    batch: LocalBatch,
+  ) => {
+    // canceled while it waited its turn: it does not start
+    const signal = localUploads.begin(id)
+    if (!signal) return
+    // a run that was stopped (canceled, or started over) reports nothing more
+    const setUpload = (key: keyof UploadFileProps, value: any) => {
+      if (!signal.aborted) localUploads.update(id, key, value)
+    }
     setUpload("status", "uploading")
     try {
       const err = await effectiveUploader()
@@ -199,6 +237,7 @@ const Upload = () => {
             hash_matrix: effectiveSeedMatrix(),
             piece_size: seedPieceSize(),
           },
+          { signal, batch: { id: batch.id, name: batch.name } },
         )
         .catch((err) => err)
       if (!err) {
@@ -225,7 +264,7 @@ const Upload = () => {
               <Button
                 variant="subtle"
                 onClick={() => {
-                  localUploads.clearFinished(["success", "error"])
+                  localUploads.clearFinished(["success", "error", "canceled"])
                 }}
               >
                 {t("home.upload.clear_done")}
@@ -246,6 +285,7 @@ const Upload = () => {
                 <UploadFile
                   {...upload}
                   onRetry={() => localUploads.restart(upload.id)}
+                  onCancel={() => localUploads.cancel([upload.id])}
                 />
               )}
             </For>

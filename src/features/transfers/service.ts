@@ -1,6 +1,7 @@
 // The app-wide transfers store instance, wired to the real HTTP API.
 import { mediaScanPending, type UnifiedTask } from "~/platform/contracts/task"
 import { me } from "~/store/user"
+import { onSessionEnd } from "~/store/session"
 import { UserMethods } from "~/types"
 import { bus } from "~/utils/bus"
 import { pointAtTasks } from "../shell/task-center"
@@ -30,6 +31,7 @@ export const transfers = createTransfersStore({
   },
   fetchTache: api.fetchTache,
   postTache: api.postTache,
+  postTacheSome: api.postTacheSome,
   fetchSyncList: api.fetchSyncList,
   fetchSyncHistory: () => api.fetchSyncHistory(50),
   fetchSyncJob: (id) => api.fetchSyncJob(id, true),
@@ -42,6 +44,10 @@ export const transfers = createTransfersStore({
   now: () => new Date(),
   storage: localStorage,
 })
+
+// the task lists, failures seen and finished uploads of one user are not the
+// next user's (AUDIT 2026-12-23 P0-2)
+onSessionEnd(() => transfers.reset())
 
 // Home emits this after it creates a task (copy, move, offline download,
 // decompress, upload as task) so the new task shows up without waiting.
