@@ -20,11 +20,23 @@ export const createViews = (source: Accessor<readonly UnifiedTask[]>) => {
     return groups().map((g) => ({ id: g.id, g, s: summarize(g, now, rates) }))
   })
   const byId = createMemo(() => new Map(views().map((v) => [v.id, v])))
-  /** The row a task belongs to. */
+  const rowWith = (match: (m: UnifiedTask) => boolean) =>
+    views().find((v) => v.g.members.some(match))
+  /**
+   * The row a task belongs to, by the task's id here (`copy:abc`, `sync:j1`)
+   * or, failing that, by the backend's own (`abc`, `j1`), which a link made
+   * from the task API carries.
+   */
   const viewOfTask = (taskId: string) =>
-    views().find((v) => v.g.members.some((m) => m.id === taskId))
+    rowWith((m) => m.id === taskId) ?? rowWith((m) => isBackendId(m, taskId))
   return { views, byId, viewOfTask }
 }
+
+/** Whether `id` is the backend's id of the task (adapter.ts prefixes it with its list). */
+const isBackendId = (m: UnifiedTask, id: string): boolean =>
+  m.legacy.kind === "tache"
+    ? m.id === `${m.legacy.tacheType}:${id}`
+    : m.legacy.kind === "sync" && m.legacy.snapshot.id === id
 
 /** A clock for "3 min ago" and "stuck for 1 min": ticks every `ms`. */
 export const createClock = (ms = 1000): Accessor<number> => {

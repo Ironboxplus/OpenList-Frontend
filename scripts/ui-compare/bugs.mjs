@@ -4199,9 +4199,11 @@ await spec("media-scan-download", { video: true, init: scanToastProbe }, async (
 })
 
 // Files put into a library another way (here: written through the API) are
-// not added by themselves; "Scan this folder" in More adds them, says so while
-// it works and when it is done, and removes nothing. Only an admin in a
-// library folder is offered it.
+// not in it at once: a newer backend adds them by itself 5 s after the last
+// write, an older one never does. "Scan this folder" in More adds them (or,
+// the backend having added them already, finds nothing new), says so while it
+// works and when it is done, and removes nothing. Only an admin in a library
+// folder is offered it.
 await spec("media-scan-folder", { video: true, init: scanToastProbe }, async (env) => {
   const { page } = env
   const c = checker(env)
@@ -4216,9 +4218,13 @@ await spec("media-scan-folder", { video: true, init: scanToastProbe }, async (en
     body: bytes,
   }).then((r) => r.json())
   if (put.code !== 200) throw new Error(`put: ${put.message}`)
+  const putAt = Date.now()
+  const workIn = () => workAt(`${SCAN_LIB}/${PUT_WORK}`).then((w) => !!w)
   await sleep(1500)
-  c("a file written another way is not in the library by itself", !(await workAt(`${SCAN_LIB}/${PUT_WORK}`)))
-  const before = await libraryWorks()
+  const early = await workIn()
+  // only while the 5 s of a write hook are surely not over (a slow runner may be past them)
+  if (Date.now() - putAt < 4000) c("a file written another way is not in the library at once", !early)
+  else log("  the library was asked too late to tell whether the work was in it at once")
 
   await go(page, `${MOUNT}/文档`, 1500)
   await page.locator("[data-files-more]").click()
@@ -4226,15 +4232,29 @@ await spec("media-scan-folder", { video: true, init: scanToastProbe }, async (en
   c("outside a library there is no Scan this folder", (await page.locator("[data-media-scan-folder]").count()) === 0)
   await page.keyboard.press("Escape")
 
+  // A write hook has its time (5 s, then its own scan) before the scan by hand,
+  // so that scan starts from a library that no longer changes by itself.
+  let alreadyAdded = false
+  while (!(alreadyAdded = await workIn()) && Date.now() - putAt < 20000) await sleep(500)
+  log(`  ${alreadyAdded ? "the backend added the work by itself (write hook)" : "the backend has no write hook: the work waits for the scan"}`)
+  const before = await libraryWorks()
+
   await go(page, SCAN_LIB, 2000)
   await page.locator("[data-files-more]").click()
   const entry = page.locator("[data-media-scan-folder]")
   const offered = await entry.waitFor({ timeout: 8000 }).then(() => true, () => false)
   c("in a library, More has Scan this folder", offered)
   if (offered) await entry.click()
-  const told = await outcomeToast(page, "放进来的影片", 60000)
+  // the work already in: whatever the scan came to (nothing new, mostly); else it must name the work
+  const told = alreadyAdded
+    ? await page
+        .locator('[data-media-scan-toast="added"], [data-media-scan-toast="unrecognized"], [data-media-scan-toast="nothing"]')
+        .first()
+        .waitFor({ timeout: 60000 })
+        .then(() => true, () => false)
+    : await outcomeToast(page, "放进来的影片", 60000)
   const toasts = await scanToasts(page)
-  c("it says it is adding, then what it added", told && toasts.some((k) => k.startsWith("adding")), toasts)
+  c("it says it is adding, then what it added", told && toasts.some((k) => k.startsWith("adding")), { alreadyAdded, toasts })
   c("the work is in the library", !!(await workAt(`${SCAN_LIB}/${PUT_WORK}`)))
   const after = (await libraryWorks()) ?? []
   c("the works that were there are still there", !!before && before.every((p) => after.includes(p)), { before, after })

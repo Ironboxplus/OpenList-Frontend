@@ -5,7 +5,8 @@
 import { cleanup, fireEvent, render, waitFor } from "@solidjs/testing-library"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { JSX } from "solid-js"
-import type { UnifiedTask } from "~/platform/contracts/task"
+import type { SyncSnapshot, UnifiedTask } from "~/platform/contracts/task"
+import { mapSyncSnapshot, mapTache, type TacheRaw } from "../adapter"
 import { syncTask, task } from "./task-fixture"
 
 const h = vi.hoisted(() => ({
@@ -205,6 +206,63 @@ describe("transfers page: ?task= (P1-3)", () => {
     render(() => <TransfersPage />)
     await waitFor(() => expect(h.setParams).toContainEqual({ task: undefined }))
     expect(detail().getAttribute("data-open")).toBe("false")
+  })
+})
+
+describe("transfers page: ?task= with the backend's own task id", () => {
+  const NOW = new Date("2026-12-24T10:00:00Z")
+  const raw = (id: string, name: string): TacheRaw => ({
+    id,
+    name,
+    creator: "admin",
+    creator_role: 2,
+    state: 1,
+    status: "copying",
+    progress: 10,
+    start_time: "2026-12-24T09:59:00Z",
+    end_time: null,
+    total_bytes: 1000,
+    error: "",
+  })
+
+  it("opens the row of a file's copy task from its bare id (abc123, not copy:abc123)", async () => {
+    // a folder copied to another storage: a task for the folder, one for the file
+    const folder = mapTache(
+      raw("F1", "copy [/a](/F) to [/b](/out)"),
+      "copy",
+      false,
+      NOW,
+    )
+    const file = mapTache(
+      raw("abc123", "copy [/a](/F/x.txt) to [/b](/out/F)"),
+      "copy",
+      false,
+      NOW,
+    )
+    expect(file.id).toBe("copy:abc123")
+    h.ctl.setTasks([folder, file])
+    h.ctl.setQuery({ task: "abc123" })
+    render(() => <TransfersPage />)
+    h.ctl.setLoaded(true)
+    await waitFor(() => expect(detail().getAttribute("data-open")).toBe("true"))
+    expect(detail().getAttribute("data-v")).toBe("tree:copy:F1")
+    expect(h.setParams).toContainEqual({ task: undefined })
+  })
+
+  it("opens a running sync job's row from its bare id", async () => {
+    const snap = {
+      id: "j9",
+      spec: { src: "/115/a", dst: "/s3/b", mode: "copy" },
+      state: "running",
+      started_at: "2026-12-24T09:59:00Z",
+      counters: {},
+    } as unknown as SyncSnapshot
+    h.ctl.setTasks([mapSyncSnapshot(snap, NOW)])
+    h.ctl.setQuery({ task: "j9" })
+    render(() => <TransfersPage />)
+    h.ctl.setLoaded(true)
+    await waitFor(() => expect(detail().getAttribute("data-open")).toBe("true"))
+    expect(detail().getAttribute("data-v")).toBe("sync:j9")
   })
 })
 
