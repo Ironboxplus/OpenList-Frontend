@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@solidjs/testing-library"
+import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library"
 import { TbFolder } from "solid-icons/tb"
 import { createSignal } from "solid-js"
 import { describe, expect, it, vi } from "vitest"
@@ -46,12 +46,20 @@ const transfers = make("nav:transfers", "Transfers", ["传输"])
 // Settings only show up once something is typed.
 const items: PaletteItem[] = [files, transfers, traffic, sync]
 
-const setup = (over: { recentIds?: string[]; phone?: boolean } = {}) => {
-  const onRun = vi.fn()
-  const onOpenChange = vi.fn()
+const setup = (
+  over: {
+    recentIds?: string[]
+    phone?: boolean
+    onRun?: (item: PaletteItem) => void
+  } = {},
+) => {
+  const onRun = vi.fn(over.onRun)
+  // the caller closes it, as CommandPalette does
+  const [open, setOpen] = createSignal(true)
+  const onOpenChange = vi.fn(setOpen)
   const view = render(() => (
     <CommandPaletteView
-      open
+      open={open()}
       onOpenChange={onOpenChange}
       items={items}
       recentIds={over.recentIds ?? []}
@@ -116,12 +124,12 @@ describe("CommandPaletteView keyboard", () => {
     expect(activeId()).toBe(ids[0])
   })
 
-  it("Enter runs the active option and closes first", () => {
+  it("Enter runs the active option and closes first", async () => {
     const { onRun, onOpenChange } = setup()
     fireEvent.keyDown(input(), { key: "ArrowDown" })
     fireEvent.keyDown(input(), { key: "Enter" })
     expect(onOpenChange).toHaveBeenCalledWith(false)
-    expect(onRun).toHaveBeenCalledWith(transfers)
+    await waitFor(() => expect(onRun).toHaveBeenCalledWith(transfers))
   })
 
   it("does not run while an IME is composing", () => {
@@ -136,10 +144,66 @@ describe("CommandPaletteView keyboard", () => {
     expect(onOpenChange).toHaveBeenCalledWith(false)
   })
 
-  it("clicking an option runs it", () => {
+  it("clicking an option runs it", async () => {
     const { onRun } = setup()
     fireEvent.click(options()[2])
-    expect(onRun).toHaveBeenCalledWith(sync)
+    await waitFor(() => expect(onRun).toHaveBeenCalledWith(sync))
+  })
+})
+
+// P1-17: the entry ran while the palette was still mounted (its exit under
+// way), where it met the palette's own close handling.
+describe("CommandPaletteView running an entry", () => {
+  it("runs it once the palette is gone, and only once", async () => {
+    const seen: boolean[] = []
+    const { onRun } = setup({
+      onRun: () => seen.push(document.querySelector("[role=dialog]") !== null),
+    })
+    fireEvent.keyDown(input(), { key: "Enter" })
+    expect(onRun).not.toHaveBeenCalled()
+    await waitFor(() => expect(onRun).toHaveBeenCalledTimes(1))
+    expect(seen).toEqual([false])
+    await new Promise((r) => setTimeout(r, 50))
+    expect(onRun).toHaveBeenCalledTimes(1)
+  })
+
+  it("leaves focus where the entry put it (a dialog it opened)", async () => {
+    const opened = document.createElement("div")
+    opened.setAttribute("data-opened", "")
+    const field = document.createElement("input")
+    opened.append(field)
+    setup({
+      onRun: () => {
+        document.body.append(opened)
+        field.focus()
+      },
+    })
+    fireEvent.keyDown(input(), { key: "Enter" })
+    await waitFor(() => expect(document.activeElement).toBe(field))
+    await new Promise((r) => setTimeout(r, 50))
+    expect(document.activeElement).toBe(field)
+    opened.remove()
+  })
+
+  it("still runs what was chosen when it is opened again before it is gone", async () => {
+    const onRun = vi.fn()
+    const [open, setOpen] = createSignal(true)
+    render(() => (
+      <CommandPaletteView
+        open={open()}
+        onOpenChange={setOpen}
+        items={items}
+        recentIds={[]}
+        onRun={onRun}
+        phone={false}
+        labels={labels}
+      />
+    ))
+    fireEvent.keyDown(input(), { key: "Enter" })
+    setOpen(true)
+    await new Promise((r) => setTimeout(r, 300))
+    expect(onRun).toHaveBeenCalledTimes(1)
+    expect(document.querySelector("[role=dialog]")).not.toBeNull()
   })
 })
 
@@ -155,11 +219,11 @@ describe("CommandPaletteView search", () => {
     expect(screen.getByRole("status").textContent).toBe("1 results")
   })
 
-  it("Enter after typing runs the best match", () => {
+  it("Enter after typing runs the best match", async () => {
     const { onRun } = setup()
     fireEvent.input(input(), { target: { value: "同步" } })
     fireEvent.keyDown(input(), { key: "Enter" })
-    expect(onRun).toHaveBeenCalledWith(sync)
+    await waitFor(() => expect(onRun).toHaveBeenCalledWith(sync))
   })
 
   it("explains an empty result and has no active descendant", () => {
@@ -210,7 +274,7 @@ describe("CommandPaletteView reopening", () => {
 })
 
 describe("CommandPaletteView extra items", () => {
-  it("adds the entries made for the typed text after the matches, and not for an empty query", () => {
+  it("adds the entries made for the typed text after the matches, and not for an empty query", async () => {
     const search = make(
       "action:search-files",
       "Search files for x",
@@ -219,10 +283,11 @@ describe("CommandPaletteView extra items", () => {
     )
     const extra = vi.fn((q: string) => (q ? [search] : []))
     const onRun = vi.fn()
+    const [open, setOpen] = createSignal(true)
     render(() => (
       <CommandPaletteView
-        open
-        onOpenChange={() => {}}
+        open={open()}
+        onOpenChange={setOpen}
         items={items}
         recentIds={[]}
         onRun={onRun}
@@ -235,7 +300,7 @@ describe("CommandPaletteView extra items", () => {
     fireEvent.input(input(), { target: { value: "zzzz-no-match" } })
     expect(options()).toHaveLength(1)
     fireEvent.keyDown(input(), { key: "Enter" })
-    expect(onRun).toHaveBeenCalledWith(search)
+    await waitFor(() => expect(onRun).toHaveBeenCalledWith(search))
     expect(extra).toHaveBeenCalledWith("zzzz-no-match")
   })
 })

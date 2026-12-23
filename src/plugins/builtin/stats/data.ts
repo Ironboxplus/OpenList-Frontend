@@ -10,7 +10,8 @@ export interface UsageRow {
   percent: number
   /** The storage does not report capacity. */
   unknown: boolean
-  /** Status is not "work": shown in red and opens the storages page. */
+  /** Status is a failure (not "work", and not on its way back with
+   * "reloading"): shown in red and opens the storages page. */
   failing: boolean
   status: string
   /** "used / total" in human units, or empty when unknown. */
@@ -34,7 +35,7 @@ export const storageUsageRows = (storages: Storage[]): UsageRow[] => {
       total: known ? d!.total_space! : undefined,
       percent: known ? usedPercentage(d!) : 0,
       unknown: !known,
-      failing: s.status !== "work",
+      failing: s.status !== "work" && s.status !== "reloading",
       status: s.status,
       text: known ? `${bytes(used)} / ${bytes(d!.total_space!)}` : "",
     }

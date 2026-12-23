@@ -63,20 +63,32 @@ export const VirtualRows = (props: {
   })
 
   // Arrow keys move focus between rows; a row that is not mounted yet is
-  // scrolled into existence first.
+  // scrolled into existence first. Rows are counted as rows: an item's own
+  // index (what a grid's items carry) is not a row, and moving by it jumped
+  // across the grid (P1-13). Down from the second item of a row lands on the
+  // second item of the next row, or its last when it is shorter.
   const onKeyDown = (e: KeyboardEvent) => {
     if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return
-    const row = (e.target as HTMLElement).closest<HTMLElement>(".viselect-item")
-    if (!row) return
-    const next = Number(row.dataset.index) + (e.key === "ArrowDown" ? 1 : -1)
+    const item = (e.target as HTMLElement).closest<HTMLElement>(
+      ".viselect-item",
+    )
+    const rowEl = item?.closest<HTMLElement>("[data-virtual-row]")
+    if (!item || !rowEl || !el.contains(rowEl)) return
+    const itemsOf = (r: Element) =>
+      [...r.querySelectorAll<HTMLElement>(".viselect-item")].filter(
+        (x) => x.closest("[data-virtual-row]") === r,
+      )
+    const col = Math.max(0, itemsOf(rowEl).indexOf(item))
+    const next =
+      Number(rowEl.dataset.virtualRow) + (e.key === "ArrowDown" ? 1 : -1)
     if (next < 0 || next >= props.count) return
     e.preventDefault()
     virtualizer.scrollToIndex(next, { align: "auto" })
     let frames = 30
     const focus = () => {
-      const target = el.querySelector<HTMLElement>(
-        `.viselect-item[data-index="${next}"]`,
-      )
+      const r = el.querySelector<HTMLElement>(`[data-virtual-row="${next}"]`)
+      const items = r ? itemsOf(r) : []
+      const target = items[Math.min(col, items.length - 1)]
       if (target) target.focus()
       else if (frames-- > 0) requestAnimationFrame(focus)
     }
@@ -101,6 +113,7 @@ export const VirtualRows = (props: {
         {(item) => (
           <div
             data-index={item.index}
+            data-virtual-row={item.index}
             ref={(node) =>
               queueMicrotask(() => virtualizer.measureElement(node))
             }

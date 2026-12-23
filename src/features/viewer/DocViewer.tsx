@@ -68,6 +68,10 @@ export const DocViewer = () => {
   let panel: HTMLDivElement | undefined
   let body: HTMLDivElement | undefined
   let closing = false
+  // Each open or close is a turn; one that a later turn overtook stops (P1-9:
+  // a file opened while the last one was still closing was hidden by the end
+  // of that close).
+  let turn = 0
 
   // what this file can be shown with, minus what opens elsewhere (the dock,
   // the small dialog); read again when a share turns out to refuse previews
@@ -97,9 +101,10 @@ export const DocViewer = () => {
     const row = from?.closest("[data-row-name]") ?? from
     const tb = row ? boxOf(row) : undefined
     closing = false
+    const my = ++turn
     setShown(p)
     await nextFrame()
-    if (!panel || !body) return
+    if (!panel || !body || my !== turn) return
     fadeScrim(true)
     if (isPhone() && !reduced()) {
       await run(
@@ -132,6 +137,7 @@ export const DocViewer = () => {
     const p = shown()
     if (!p || !panel || closing) return
     closing = true
+    const my = ++turn
     const row = rowOf(nameOf(p))
     const tb = row ? boxOf(row) : undefined
     fadeScrim(false)
@@ -157,6 +163,9 @@ export const DocViewer = () => {
         MotionTokens.options.viewerExit,
       )
     }
+    // another file opened while this one closed: it stays
+    if (my !== turn) return
+    closing = false
     setShown(undefined)
   }
 

@@ -3,6 +3,7 @@ import {
   classifyAxiosError,
   classifyBusinessCode,
   classifyStatus,
+  endpointMissing,
   redact,
 } from "../classify"
 
@@ -137,5 +138,28 @@ describe("redact", () => {
   it("masks query credentials", () => {
     expect(redact("a?token=abc&b=1")).toBe("a?token=[redacted]&b=1")
     expect(redact("x&password=pw")).toBe("x&password=[redacted]")
+  })
+})
+
+// P1-18/P1-19: an older backend answers an endpoint it lacks with its HTML
+// page and a 200, which the polls took for a passing failure and asked again.
+describe("endpointMissing", () => {
+  it("is the HTML page the catch-all route answers with", () => {
+    expect(endpointMissing("<!doctype html><html></html>")).toBe(true)
+  })
+
+  it("is a 404 or 405, from the transport or in the envelope", () => {
+    expect(endpointMissing(classifyAxiosError(httpErr(404)))).toBe(true)
+    expect(endpointMissing({ code: 405, message: "" })).toBe(true)
+  })
+
+  it("is not an answer of the endpoint, nor a request that never completed", () => {
+    expect(endpointMissing({ code: 200, message: "", data: {} })).toBe(false)
+    expect(endpointMissing({ code: 403, message: "not an admin" })).toBe(false)
+    expect(endpointMissing({ code: 500, message: "" })).toBe(false)
+    expect(
+      endpointMissing(classifyAxiosError({ message: "Network Error" })),
+    ).toBe(false)
+    expect(endpointMissing(undefined)).toBe(false)
   })
 })

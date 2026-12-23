@@ -1,0 +1,138 @@
+/*
+ * What the transfers rows draw beyond utilities: the bar split by file state,
+ * a file's own thin bar, the live dot, and the flash of a row an action just
+ * changed. Colours are tokens.css's --bar-* (light and dark).
+ */
+
+/* ---- the segmented bar ------------------------------------------------- */
+.seg {
+  position: relative;
+  min-width: 6px;
+  height: 100%;
+  overflow: hidden;
+  transition: flex-grow var(--motion-progress) var(--motion-standard);
+}
+.seg-done {
+  background: var(--bar-done);
+}
+.seg-queued {
+  background: var(--bar-track);
+}
+/* running: a pale part of its own colour, the in-flight progress filled in */
+.seg-running {
+  background: color-mix(in oklab, var(--bar-run) 32%, var(--card));
+}
+.seg-running .seg-fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  background: var(--bar-run);
+  transition: width var(--motion-progress) linear;
+}
+.seg-running::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgb(255 255 255 / 0.45) 50%,
+    transparent 100%
+  );
+  transform: translateX(-100%);
+  animation: seg-sheen 1.8s var(--motion-standard) infinite;
+}
+.seg-running.seg-stalled {
+  background: color-mix(in oklab, var(--warning) 30%, var(--card));
+}
+.seg-running.seg-stalled .seg-fill {
+  background: var(--warning);
+}
+.seg-running.seg-stalled::after {
+  animation: none;
+  display: none;
+}
+.seg-failed {
+  background:
+    repeating-linear-gradient(
+      135deg,
+      transparent 0 3px,
+      rgb(255 255 255 / 0.38) 3px 5px
+    ),
+    var(--bar-fail);
+}
+.seg-canceled {
+  background:
+    repeating-linear-gradient(
+      135deg,
+      transparent 0 3px,
+      color-mix(in oklab, var(--foreground) 22%, transparent) 3px 5px
+    ),
+    var(--bar-track);
+}
+@keyframes seg-sheen {
+  to {
+    transform: translateX(100%);
+  }
+}
+
+/* a file row's own thin bar */
+.mini-bar {
+  height: 4px;
+  border-radius: 9999px;
+  background: var(--bar-track);
+  overflow: hidden;
+}
+.mini-bar > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--bar-run);
+  transition: width var(--motion-progress) linear;
+}
+.mini-bar.is-stalled > span {
+  background: var(--warning);
+}
+
+/* the "live" dot */
+.live-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 9999px;
+  background: var(--bar-done);
+  box-shadow: 0 0 0 0 color-mix(in oklab, var(--bar-done) 60%, transparent);
+  animation: live-pulse 2s ease-out infinite;
+}
+.live-dot.is-off {
+  background: var(--muted-foreground);
+  animation: none;
+}
+@keyframes live-pulse {
+  70% {
+    box-shadow: 0 0 0 6px transparent;
+  }
+}
+
+/* a row the user's action just changed, for a moment */
+@keyframes row-flash {
+  0% {
+    box-shadow: 0 0 0 2px var(--primary);
+  }
+  100% {
+    box-shadow: 0 0 0 2px transparent;
+  }
+}
+[data-flash] {
+  animation: row-flash var(--motion-highlight) ease-out 1;
+}
+
+/* Reduced motion: the sheen and the pulse are decoration; the bar's own width
+   change is information and stays (tokens.css keeps it too). */
+@media (prefers-reduced-motion: reduce) {
+  .seg-running::after,
+  .live-dot {
+    animation: none;
+  }
+  [data-flash] {
+    animation: none;
+  }
+}

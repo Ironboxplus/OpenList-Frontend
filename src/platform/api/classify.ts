@@ -153,6 +153,22 @@ export const classifyAxiosError = (raw: unknown): TransportFailure => {
   return failure
 }
 
+/**
+ * Whether a legacy answer says this backend has no such endpoint (an older
+ * one): a 404 or 405, or not the API's JSON envelope at all. The backend
+ * answers a GET or POST it has no route for with its HTML page and a 200
+ * (server/static/static.go, the catch-all route), so for a missing endpoint
+ * that page is what arrives. A request that never completed (`transport` set)
+ * says nothing about the endpoint.
+ */
+export const endpointMissing = (resp: unknown): boolean => {
+  if (typeof resp === "string") return true
+  if (!resp || typeof resp !== "object") return false
+  const r = resp as { code?: unknown; transport?: unknown }
+  if (r.code === 404 || r.code === 405) return true
+  return r.transport === undefined && typeof r.code !== "number"
+}
+
 /** The category of a failed legacy response: the transport's, else by its business code. */
 export const respCategory = (resp: {
   code?: number

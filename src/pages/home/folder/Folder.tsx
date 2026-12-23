@@ -17,8 +17,8 @@ import { phoneShell, shellActive } from "~/features/shell/topbar-slot"
 import { layout } from "~/store"
 import { Pager } from "./Pager"
 import { useRouter } from "~/hooks"
-import { loadSortState } from "./sort-state"
-import { objStore, sortObjs, type OrderBy } from "~/store"
+import { followSavedSort } from "./saved-sort"
+import { objStore } from "~/store"
 import { ObjType } from "~/types"
 import { bus } from "~/utils"
 import { openListed, rowOf } from "~/features/viewer/state"
@@ -35,15 +35,7 @@ const Folder = () => {
   // Only the list's header used to apply the remembered sort; every view shares
   // the toolbar's sort menu now, so the folder applies it for all of them each
   // time a listing (or another page of it) arrives.
-  createEffect(
-    on(
-      () => objStore.objs.length,
-      (n) => {
-        const saved = n > 0 ? loadSortState(pathname()) : null
-        if (saved) sortObjs(saved.orderBy as OrderBy, saved.reverse)
-      },
-    ),
-  )
+  followSavedSort(pathname)
   const images = createMemo(() =>
     objStore.objs.filter((obj) => obj.type === ObjType.IMAGE),
   )

@@ -60,15 +60,35 @@ function NodeName(props: { keywords: string; name: string }) {
   )
 }
 
-const SearchResult = (props: { node: SearchNode; keywords: string }) => {
+/**
+ * A result's folder as the user sees it: without their base path. The base
+ * was read as a pattern, so a base with ( [ + or the like crashed the search
+ * or cut the wrong part (P1-14); it is cut as text, at a segment boundary.
+ */
+export const stripBase = (parent: string, base: string | undefined) => {
+  const b = (base ?? "").replace(/\/+$/, "")
+  if (!b) return parent
+  if (parent !== b && !parent.startsWith(b + "/")) return parent
+  const rest = parent.slice(b.length)
+  return rest.startsWith("/") ? rest : "/" + rest
+}
+
+export const SearchResult = (props: {
+  node: SearchNode
+  keywords: string
+  onPick: () => void
+}) => {
   const { setPathAs } = usePath()
   return (
     <LinkWithBase
+      data-search-result
       class={cn(
         focusRing,
         "flex w-full items-center gap-2 rounded-md border-b px-2 py-1.5 text-foreground no-underline hover:bg-accent hover:no-underline",
       )}
       href={`${props.node.path}?from=search`}
+      // the dialog stays open over the page it opened otherwise (P1-14)
+      onClick={() => props.onPick()}
       onMouseEnter={() => {
         setPathAs(props.node.path, props.node.is_dir)
       }}
@@ -161,13 +181,7 @@ const Search = () => {
         return
       }
       content.forEach((node) => {
-        if (me().base_path && node.parent.startsWith(me().base_path)) {
-          const pattern = new RegExp("^" + me().base_path)
-          node.parent = node.parent.replace(pattern, "") || "/"
-          if (!node.parent.startsWith("/")) {
-            node.parent = "/" + node.parent
-          }
-        }
+        node.parent = stripBase(node.parent, me().base_path)
         node.path = encodePath(pathJoin(node.parent, node.name))
       })
       setData(data)
@@ -233,7 +247,13 @@ const Search = () => {
           </Switch>
           <div class="flex w-full flex-col">
             <For each={data().content}>
-              {(item) => <SearchResult node={item} keywords={keywords()} />}
+              {(item) => (
+                <SearchResult
+                  node={item}
+                  keywords={keywords()}
+                  onPick={() => setOpen(false)}
+                />
+              )}
             </For>
           </div>
           <Paginator

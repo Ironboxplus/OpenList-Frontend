@@ -345,7 +345,7 @@ const ToastItem = (props: { entry: Entry; stack: Stack }) => {
               <button
                 type="button"
                 data-testid="toast-action"
-                class="-my-1 inline-flex h-8 shrink-0 items-center rounded-md border-0 bg-transparent px-2.5 font-medium text-primary hover:bg-accent"
+                class="-my-1.5 inline-flex h-9 shrink-0 items-center rounded-md border-0 bg-transparent px-2.5 font-medium text-primary hover:bg-accent"
                 onClick={() => {
                   dismiss(e.id)
                   a().onClick()
@@ -360,7 +360,7 @@ const ToastItem = (props: { entry: Entry; stack: Stack }) => {
             data-testid="toast-close"
             aria-label={t("global.close")}
             title={t("global.close")}
-            class="-m-1 inline-flex size-8 shrink-0 items-center justify-center rounded-md border-0 bg-transparent text-muted-foreground hover:bg-accent hover:text-foreground"
+            class="-m-1.5 inline-flex size-9 shrink-0 items-center justify-center rounded-md border-0 bg-transparent text-muted-foreground hover:bg-accent hover:text-foreground"
             onClick={() => dismiss(e.id)}
           >
             <TbX class="size-4" />
@@ -481,11 +481,16 @@ export const ToastRegion = (props: { bottom?: string }) => {
           }
         }}
         onFocusOut={(ev) => {
-          if (list.contains(ev.relatedTarget as Node | null)) return
+          const to = ev.relatedTarget as Node | null
+          if (list.contains(to)) return
           setFocusWithin(false)
           if (focusInside) {
             focusInside = false
-            lastFocused?.focus({ preventScroll: true })
+            // Give the focus back only when it went nowhere (the toast that
+            // had it closed, a click on nothing focusable). Where the user
+            // took it themselves (Tab, a click into a field) it stays (P1-16).
+            if (to === null || to === document.body)
+              lastFocused?.focus({ preventScroll: true })
             lastFocused = null
           }
         }}

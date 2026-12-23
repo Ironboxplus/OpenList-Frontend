@@ -5,6 +5,7 @@ import {
   createSignal,
   onCleanup,
   Show,
+  untrack,
 } from "solid-js"
 import { Progress } from "~/components/ui/progress"
 import { focusRing } from "~/components/ui/focus"
@@ -42,9 +43,13 @@ export const DirTasksCard = () => {
     !dismissed().has(key())
 
   // While something is running here, ask the store to poll at its fast rate.
+  // Only the yes/no is tracked: every poll brings new task objects, and
+  // watch() reads the store's own signals, neither of which may re-subscribe
+  // (each time restarting the store's timer).
+  const fast = createMemo(() => visible() && hit().active.length > 0)
   createEffect(() => {
-    if (!visible() || hit().active.length === 0) return
-    const release = transfers.watch()
+    if (!fast()) return
+    const release = untrack(() => transfers.watch())
     onCleanup(release)
   })
 

@@ -1,4 +1,4 @@
-import { Navigate } from "@solidjs/router"
+import { Navigate, useParams } from "@solidjs/router"
 import { Component, lazy, Show } from "solid-js"
 import { Forbidden } from "~/features/shell/states"
 import { joinBase } from "~/utils/path"
@@ -134,6 +134,22 @@ const guarded =
     </Show>
   )
 
+/**
+ * A page made for one `:id`, made anew when the address names another.
+ *
+ * P1-20: the editors (storages, shares, users, metas, the plugin config) read
+ * their `:id` once, when made. From one item's editor to another's the router
+ * keeps the page, which went on showing, and saving, the first item.
+ */
+export const perId = (Page: Component) => () => {
+  const params = useParams()
+  return (
+    <Show when={{ id: params.id }} keyed>
+      {() => <Page />}
+    </Show>
+  )
+}
+
 /** Built when the settings area mounts: the backend is known only after boot. */
 export const getRoutes = (): Route[] => {
   const acc = new Map<string, Route>()
@@ -165,7 +181,10 @@ export const getRoutes = (): Route[] => {
     .map((r): Route => ({
       to: r.to,
       backend: r.backend,
-      component: guarded(hiddenPermission(r), r.component),
+      component: guarded(
+        hiddenPermission(r),
+        r.to.includes("/:id") ? perId(r.component) : r.component,
+      ),
     }))
   return [...acc.values(), ...hidden]
 }

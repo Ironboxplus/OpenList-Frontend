@@ -217,5 +217,362 @@
     "hint": "For example 10M, 10M:2M, or off",
     "apply": "Apply",
     "applied": "Bandwidth limit updated"
+  },
+  "ops": {
+    "subtitle": "One row per operation; its files fold out in the row.",
+    "live": "Live · every 2 s",
+    "idle": "Every 15 s",
+    "kind": {
+      "upload": {
+        "label": "Upload",
+        "verb": "Uploading"
+      },
+      "copy": {
+        "label": "Copy",
+        "verb": "Copying"
+      },
+      "move": {
+        "label": "Move",
+        "verb": "Moving"
+      },
+      "offline": {
+        "label": "Offline download",
+        "verb": "Downloading"
+      },
+      "decompress": {
+        "label": "Extract",
+        "verb": "Extracting"
+      },
+      "sync": {
+        "label": "Sync",
+        "verb": "Syncing"
+      },
+      "other": {
+        "label": "Task",
+        "verb": "Running"
+      }
+    },
+    "kind_text": {
+      "browser_folder": "Folder uploaded from the browser",
+      "browser": "Uploaded from the browser",
+      "server_many": "Batch upload through the server",
+      "server": "Upload through the server",
+      "copy_folder": "Folder copy",
+      "copy_folder_cross": "Folder copy across storages",
+      "copy_file": "Single file copy",
+      "move_folder": "Folder move",
+      "move_folder_cross": "Folder move across storages",
+      "move_file": "Single file move",
+      "offline_transfer": "Offline download · transfer",
+      "offline": "Offline download",
+      "decompress": "Extract to storage",
+      "sync": "Sync job · {{mode}}",
+      "other": "Task"
+    },
+    "sync_mode": {
+      "sync": "mirror",
+      "copy": "copy",
+      "bisync": "two-way",
+      "check": "check"
+    },
+    "state": {
+      "done": "done",
+      "running": "running",
+      "failed": "failed",
+      "queued": "queued",
+      "canceled": "canceled",
+      "stalled": "stalled"
+    },
+    "seg": {
+      "label": "{{total}} in all: {{parts}}",
+      "done": "{{n}} done",
+      "running": "{{n}} running",
+      "failed": "{{n}} failed",
+      "canceled": "{{n}} canceled",
+      "queued": "{{n}} queued"
+    },
+    "list_sep": ", ",
+    "count": {
+      "files": "{{done}} / {{total}} files",
+      "single": "Single file",
+      "checked": "Compared {{done}} / {{total}}",
+      "n_files": "{{n}} files"
+    },
+    "title": {
+      "time_batch": "{{dir}} · {{n}} files"
+    },
+    "stats": {
+      "measuring": "measuring",
+      "speed": "{{size}}/s",
+      "left": "{{eta}} left",
+      "total": "{{size}} in all",
+      "sent": "Sent {{done}} / {{total}}",
+      "took": "took {{d}}",
+      "ended_rel": "ended {{ago}}",
+      "ended_abs": "ended {{ago}}",
+      "waiting_slot": "waiting for a slot"
+    },
+    "dur": {
+      "h": "{{h}} h {{m}} min",
+      "m": "{{m}} min {{s}} s",
+      "s": "{{s}} s"
+    },
+    "ago": {
+      "now": "just now",
+      "min": "{{n}} min ago",
+      "hour": "{{n}} h ago",
+      "date": "{{month}}/{{day}} {{time}}"
+    },
+    "primary": {
+      "retry_failed": "Retry {{n}} failed",
+      "retry_stalled": "Restart the stuck file",
+      "retry_stalled_short": "Retry stuck file",
+      "correct": "Correct"
+    },
+    "grouping_note": "Uploaded to one folder within 10 s; shown as one",
+    "row": {
+      "details": "Details",
+      "collapse": "Collapse",
+      "expand_sync": "Show details",
+      "expand_files": "Show {{n}} files",
+      "more": "More actions for {{name}}",
+      "view_details": "View details",
+      "open_target": "Open the target folder",
+      "open_source": "Open the source folder",
+      "retry_failed_files": "Retry {{n}} failed files",
+      "cancel_rest": "Cancel the remaining {{n}}",
+      "remove": "Remove from the list",
+      "stuck": " stopped at {{pct}}, no progress for {{d}}",
+      "aria": "{{kind}}: {{name}}",
+      "stop_sync": "Stop the sync job"
+    },
+    "media": {
+      "open": "Open"
+    },
+    "sync": {
+      "packed": "Small files packed",
+      "packed_rest": "→ {{packs}} packs",
+      "rapid": "Rapid",
+      "real": "Uploaded",
+      "match": "Matched",
+      "errors_unit": "errors",
+      "in_flight_label": "Files in flight",
+      "in_flight": "In flight · {{n}}",
+      "none_in_flight": "Nothing in flight",
+      "counts_label": "This run's counts",
+      "this_run": "This run",
+      "rapid_full": "Rapid (already at the target)",
+      "n_size": "{{n}} · {{size}}",
+      "uploaded": "Uploaded",
+      "matched": "Already the same",
+      "n": "{{n}}",
+      "pack_value": "{{n}} → {{packs}} packs",
+      "pack_bytes": "Before / after packing",
+      "checked": "Compared",
+      "errors": "Errors",
+      "errors_title": "Errors · {{n}} (rerun the whole job once it ends; files are not retried one by one)"
+    },
+    "chip": {
+      "stalled": "No progress for {{d}}",
+      "adding_media": "Adding to the media library",
+      "failed": "{{n}} failed · needs you",
+      "media_correct": "Media to correct",
+      "queued": "Queued",
+      "canceled_partial": "Canceled · partly done",
+      "canceled": "Canceled",
+      "done": "Done"
+    },
+    "route": {
+      "from": "from",
+      "to": "to",
+      "local": "This computer · {{path}}",
+      "magnet": "Magnet link"
+    },
+    "files": {
+      "filter_label": "Filter files by state",
+      "all": "All",
+      "cancel_rest": "Cancel the remaining {{n}}",
+      "clear_done": "Clear {{n}} done",
+      "hint": "Failed first · actions show at once and can be undone for {{s}} s",
+      "empty": "No file records here (they may have been cleared)",
+      "show_rest": "Show the other {{n}}",
+      "progress_of": "Progress of {{name}}",
+      "no_progress": "No progress",
+      "failed": "Failed",
+      "queued": "Queued · {{size}}",
+      "canceled": "Canceled",
+      "retry": "Retry",
+      "retry_label": "Retry {{name}}",
+      "cancel": "Cancel",
+      "cancel_label": "Cancel {{name}}"
+    },
+    "detail": {
+      "route": "From where to where",
+      "source_this": "Source · this computer",
+      "source_uploader": "Source · the uploader's computer (through the server)",
+      "source_link": "Source · download link",
+      "source": "Source",
+      "target": "Target",
+      "open": "Open",
+      "stuck": "Stuck",
+      "stuck_text": " stopped at {{pct}}; no progress for {{d}}.",
+      "stuck_hint": "Numbers that do not move for 60 s count as stalled; often the target storage throttles or the connection dropped.",
+      "restart_file": "Start this file over",
+      "reasons": "Why they failed · {{n}} files",
+      "unknown_reason": "Unknown reason",
+      "and_more": " ({{n}} in all)",
+      "name_sep": ", ",
+      "retry_these": "Retry these {{n}}",
+      "sync_errors": "Errors · {{n}}",
+      "sync_no_retry": "A sync job has no per-file retry; rerun the whole job once it ends.",
+      "media": "Media library",
+      "correct": "Correct",
+      "open_item": "Open the item",
+      "settings": "Job settings",
+      "id": "ID",
+      "concurrency": "Concurrency",
+      "concurrency_value": "{{t}} transfers · {{c}} checkers",
+      "excluded": "Excluded",
+      "pack": "Packing",
+      "pack_below": "Files under {{size}} go up in packs",
+      "pack_small": "Small files go up in packs",
+      "time": "Time",
+      "started": "Started",
+      "not_started": "Not started yet",
+      "ended": "Ended",
+      "eta": "Expected",
+      "eta_value": "{{d}} more",
+      "retry_failed": "Retry {{n}} failed",
+      "cancel_rest": "Cancel the remaining {{n}}",
+      "close": "Close details",
+      "at": "{{clock}} ({{ago}})"
+    },
+    "overview": {
+      "active": "Running",
+      "unit_tasks": "tasks",
+      "running_files": "{{n}} files moving",
+      "speed": "Total speed",
+      "measuring": "measuring",
+      "eta": "All done in about {{d}}",
+      "idle": "Nothing moving",
+      "failed": "Failed files",
+      "unit_n": "files",
+      "in_tasks": "in {{n}} tasks",
+      "none_failed": "None failed",
+      "queued": "Queued",
+      "unit_files": "files",
+      "stalled": "Stalled",
+      "stalled_sub": "No progress for over 60 s",
+      "moving": "All moving",
+      "only": "Show only these",
+      "filtered": "Filtered"
+    },
+    "toolbar": {
+      "search_label": "Search tasks or files",
+      "placeholder": "Search tasks, paths, files",
+      "clear": "Clear the search",
+      "kind_label": "Filter by kind",
+      "all": "All",
+      "all_kinds": "All kinds",
+      "sort": "Sort: ",
+      "sort_by": "Sort by",
+      "dir_label": "Order: {{dir}}; press to reverse",
+      "pause": "Pause reordering",
+      "pause_short": "Pause",
+      "resume": "Back to live"
+    },
+    "sort": {
+      "status": {
+        "label": "Status first",
+        "asc": "Running first",
+        "desc": "Ended first",
+        "short_asc": "Running first",
+        "short_desc": "Ended first"
+      },
+      "started": {
+        "label": "Recently started",
+        "asc": "Earliest started first",
+        "desc": "Latest started first",
+        "short_asc": "Earliest",
+        "short_desc": "Latest"
+      },
+      "progress": {
+        "label": "Progress",
+        "asc": "Least done first",
+        "desc": "Most done first",
+        "short_asc": "Least",
+        "short_desc": "Most"
+      },
+      "size": {
+        "label": "Total size",
+        "asc": "Smallest first",
+        "desc": "Largest first",
+        "short_asc": "Smallest",
+        "short_desc": "Largest"
+      },
+      "name": {
+        "label": "Name",
+        "asc": "Name A→Z",
+        "desc": "Name Z→A",
+        "short_asc": "A→Z",
+        "short_desc": "Z→A"
+      }
+    },
+    "focus": {
+      "failed": "Only tasks with failed files",
+      "stalled": "Only stalled tasks",
+      "count": " · {{n}}",
+      "show_all": "Show all"
+    },
+    "pin": {
+      "expanded": "You opened “{{name}}”{{more}}, so the list holds still instead of moving it away; folding it resumes",
+      "more": " and others ({{n}} in all)",
+      "a_task": "a task",
+      "manual": "Reordering paused: tasks stay put, their numbers keep updating",
+      "moved": " · by “{{label}}”, {{n}} tasks would move",
+      "apply": "Reorder once now"
+    },
+    "only_history": "Nothing current matches; the history below is open",
+    "empty": "Nothing in progress",
+    "no_match": "No task matches",
+    "clear_filters": "Clear filters",
+    "history": {
+      "label": "Ended tasks",
+      "title": "Ended",
+      "summary": "{{n}} tasks · {{size}}",
+      "hint": " · those that ended over 10 minutes ago",
+      "tooltip": "Tasks that ended over 10 minutes ago are kept here",
+      "clear_all": "Clear all",
+      "clear_n": "Clear {{n}}",
+      "clear_label": "Clear the records of {{n}} ended tasks",
+      "clear_label_sync": " (sync jobs are not cleared here)"
+    },
+    "toast": {
+      "undo": "Undo",
+      "retried_stalled_one": "The stuck file starts over",
+      "retried_stalled": "{{n}} stuck files start over",
+      "retried": "{{n}} failed files went back into the queue",
+      "retried_desc": "In “{{name}}” they show as queued now and start again in {{s}} s. Undo keeps them as they were.",
+      "canceled": "{{n}} unfinished files canceled",
+      "canceled_desc": "The server is told to stop in {{s}} s; finished files stay at the target. Undo brings them back.",
+      "cleared": "{{n}} finished records cleared",
+      "cleared_desc": "Only the records go, not the files, in {{s}} s. Undo puts them back.",
+      "removed": "“{{name}}” removed from the list",
+      "removed_desc": "Only the record goes, not the files, in {{s}} s. Undo puts it back.",
+      "history_cleared": "{{n}} ended tasks cleared",
+      "history_sync_kept": "Sync job records ({{n}}) belong to the sync page and stay here.",
+      "not_stopped": "{{n}} stuck tasks did not stop in time and were not started over; retry them once they have stopped."
+    },
+    "redo": {
+      "upload": "upload",
+      "copy": "copy",
+      "move": "move",
+      "offline": "transfer",
+      "decompress": "upload",
+      "other": "process"
+    },
+    "task_center": {
+      "view": "View on the Transfers page"
+    }
   }
 }

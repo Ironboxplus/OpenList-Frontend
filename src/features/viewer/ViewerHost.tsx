@@ -24,9 +24,11 @@ import { fsGet, notify } from "~/utils"
 import { getPreviews } from "~/pages/home/previews"
 import { DocViewer } from "./DocViewer"
 import { ImageViewer } from "./ImageViewer"
+import { createDocFile } from "./doc-file"
 import {
   apply,
   bindNav,
+  closeCurrent,
   current,
   dialogPath,
   dismissed,
@@ -34,6 +36,7 @@ import {
   overlay,
   setDismissed,
   setLoaded,
+  SOUNDING_PREVIEWS,
   whereOf,
   type Where,
 } from "./state"
@@ -79,6 +82,8 @@ export const ViewerHost = () => {
     previewDenied() // a share that turns out to refuse previews
     const previews = getPreviews({ ...obj, provider: objStore.provider })
     const where = whereOf(obj, previews, preview)
+    const shownWith = previews.find((p) => p.key === preview) ?? previews[0]
+    const sounding = SOUNDING_PREVIEWS.has(shownWith?.key ?? "")
     untrack(() => {
       if (
         last?.path === target &&
@@ -88,52 +93,33 @@ export const ViewerHost = () => {
       )
         return
       last = { path: target, where, preview }
-      apply(target, where, preview)
+      apply(target, where, preview, sounding)
     })
   })
 
   // The file of the document viewer or the small dialog, in objStore.
-  let saved: { obj: Obj; raw_url: string; related: Obj[] } | undefined
-  let seq = 0
+  const showFile = createDocFile({
+    read: () => ({
+      obj: objStore.obj,
+      raw_url: objStore.raw_url,
+      related: objStore.related,
+      listed: objStore.listed,
+    }),
+    write: (v) => ObjStore.set(v),
+    setShown: setFileShown,
+    row: entryOf,
+    fetch: (p) => fsGet(p, isShare() ? "" : password()),
+    loaded: setLoaded,
+    failed: (_p, message) => {
+      // a viewer whose file cannot be read would wait for it for ever
+      notify.error(message)
+      closeCurrent()
+    },
+  })
   createEffect(
     on(
       () => (overlay()?.kind === "doc" ? overlay()!.path : dialogPath()),
-      async (p) => {
-        const my = ++seq
-        setLoaded(undefined)
-        if (!p) {
-          if (saved) {
-            ObjStore.set(saved)
-            saved = undefined
-            setFileShown(false)
-          }
-          return
-        }
-        if (!saved) {
-          saved = JSON.parse(
-            JSON.stringify({
-              obj: objStore.obj,
-              raw_url: objStore.raw_url,
-              related: objStore.related,
-            }),
-          )
-          setFileShown(true)
-        }
-        const row = entryOf(p)
-        if (row) ObjStore.set({ obj: { ...row }, raw_url: "", related: [] })
-        const resp = await fsGet(p, isShare() ? "" : password())
-        if (my !== seq) return
-        if (resp.code !== 200) {
-          notify.error(resp.message)
-          return
-        }
-        ObjStore.set({
-          obj: resp.data,
-          raw_url: resp.data.raw_url,
-          related: resp.data.related ?? [],
-        })
-        setLoaded(p)
-      },
+      (p) => void showFile(p),
     ),
   )
 

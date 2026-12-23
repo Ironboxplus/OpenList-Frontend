@@ -115,6 +115,13 @@ describe("name parsing", () => {
       "/tmp/dl/f.mkv",
       "/b/out",
     ],
+    // a Windows server's temp folder (Neon 12-23 #1): the file name after "\"
+    [
+      "offline_download_transfer",
+      "transfer [](C:\\ol\\temp\\0b6f8e2a-1c3d-4e5f-8a9b-0c1d2e3f4a5b\\f.mkv) to [/b](/out)",
+      "C:\\ol\\temp\\0b6f8e2a-1c3d-4e5f-8a9b-0c1d2e3f4a5b\\f.mkv",
+      "/b/out",
+    ],
     [
       "decompress",
       "decompress [/a](/p.zip)[in] to [/b](/out) with password <pw>",

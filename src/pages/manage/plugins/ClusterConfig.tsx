@@ -1,10 +1,12 @@
 import { createSignal, onCleanup, onMount, Show } from "solid-js"
+import { Badge } from "~/components/ui/badge"
 import { Button } from "~/components/ui/button"
 import { DataState } from "~/components/ui/data-state"
 import { FieldRenderer, SettingsSection } from "~/features/settings/form"
 import { useT } from "~/hooks"
 import { Type } from "~/types"
-import { handleResp, notify } from "~/utils"
+import { handleResp, handleRespWithoutNotify, notify } from "~/utils"
+import { healthy, pollDelay, pollFailed, pollSucceeded } from "../poll-health"
 import {
   ClusterConfig as ClusterConfigT,
   ClusterGroupSpec,
@@ -20,7 +22,7 @@ import { ClusterOverview, ClusterStats } from "./ClusterOverview"
 import { splitLines } from "./cluster-util"
 
 const REDACTED_KEY = "********"
-const POLL_MS = 5000
+export const POLL_MS = 5000
 
 const ClusterConfig = () => {
   const t = useT()
@@ -31,6 +33,7 @@ const ClusterConfig = () => {
   const [savingGroups, setSavingGroups] = createSignal(false)
   const [seeds, setSeeds] = createSignal("")
   const [groups, setGroups] = createSignal<ClusterGroupSpec[]>([])
+  const [health, setHealth] = createSignal(healthy)
 
   const groupsFromStatus = (s: ClusterStatus): ClusterGroupSpec[] =>
     (s.groups ?? []).map((g) => ({
@@ -57,14 +60,35 @@ const ClusterConfig = () => {
     refresh()
     // Live-ish refresh of the status panels while the page is open. Only the
     // status is taken: it must not overwrite what is being edited.
-    const timer = setInterval(async () => {
-      if (busy() || savingGroups()) return
-      handleResp(await getClusterConfig(), (d) => {
-        setCfg((prev) => prev ?? d.config)
-        setStatus(d.status)
-      })
-    }, POLL_MS)
-    onCleanup(() => clearInterval(timer))
+    //
+    // P1-20: a failing poll toasted every 5s for as long as the page was open
+    // (and, slower than 5s, piled up). It is quiet now: one poll at a time,
+    // longer waits after each failure in a row, and after a few the panels say
+    // they are stale.
+    let timer: number | undefined
+    let stopped = false
+    const tick = async () => {
+      if (!busy() && !savingGroups()) {
+        const resp = await getClusterConfig()
+        if (stopped) return
+        handleRespWithoutNotify(
+          resp,
+          (d) => {
+            setCfg((prev) => prev ?? d.config)
+            setStatus(d.status)
+            setHealth(pollSucceeded())
+          },
+          () => setHealth(pollFailed(health())),
+        )
+      }
+      if (!stopped)
+        timer = window.setTimeout(tick, pollDelay(POLL_MS, health().failures))
+    }
+    timer = window.setTimeout(tick, POLL_MS)
+    onCleanup(() => {
+      stopped = true
+      clearTimeout(timer)
+    })
   })
 
   const patch = (p: Partial<ClusterConfigT>) => {
@@ -135,6 +159,15 @@ const ClusterConfig = () => {
       </div>
 
       <DataState loading={loading() && !cfg()}>
+        <Show when={health().stale}>
+          <Badge
+            variant="warning"
+            class="self-start"
+            data-testid="cluster-stale"
+          >
+            {t("errors.status_stale")}
+          </Badge>
+        </Show>
         <Show when={cfg() && status()}>
           <ClusterStats status={status()!} />
 

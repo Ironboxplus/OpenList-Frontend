@@ -121,3 +121,16 @@ export const legacyCode = (error: UnifiedError): number => {
   const d = error.details as { businessCode?: number } | undefined
   return d?.businessCode ?? error.httpStatus ?? 0
 }
+
+/**
+ * Whether the backend has no such endpoint (an older one): a 404 or 405, or
+ * an answer that is not the API's envelope, as its catch-all route answers a
+ * GET or POST it has no route for with the page's HTML and a 200 (OP
+ * server/static/static.go). Raw `r` answers: `endpointMissing` (classify.ts).
+ */
+export const endpointMissingError = (error: UnifiedError): boolean => {
+  const code = legacyCode(error)
+  return (
+    code === 404 || code === 405 || (error.httpStatus === 200 && code === 0)
+  )
+}

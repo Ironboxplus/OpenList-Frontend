@@ -9,8 +9,10 @@ export const MOVE_NAME =
   /^move \[(.*\/([^\/]*))]\((.*\/([^\/]*))\) to \[(.+)]\((.+)\)$/
 export const UPLOAD_NAME = /^upload (.+) to \[(.+)]\((.+)\)$/
 export const OFFLINE_DOWNLOAD_NAME = /^download (.+) to \((.+)\)$/
+// A Windows server writes the temp path of a transfer with "\" (its TempDir
+// is a local path), so the file name follows either separator.
 export const OFFLINE_TRANSFER_NAME =
-  /^(transfer|upload) \[(.*)]\((.*\/([^\/]+))\) to \[(.+)]\((.+)\)$/
+  /^(transfer|upload) \[(.*)]\((.*[\\/]([^\\/]+))\) to \[(.+)]\((.+)\)$/
 export const DECOMPRESS_NAME =
   /^decompress \[(.+)]\((.*\/([^\/]+))\)\[(.+)] to \[(.+)]\((.+)\) with password <(.*)>$/
 export const DECOMPRESS_UPLOAD_NAME = UPLOAD_NAME

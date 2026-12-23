@@ -51,4 +51,9 @@ describe("storageUsageRows", () => {
   it("is empty without storages", () => {
     expect(storageUsageRows([])).toEqual([])
   })
+
+  it("does not flag a storage that is reloading", () => {
+    const rows = storageUsageRows([st("/again", GB, 0, "reloading")])
+    expect(rows[0].failing).toBe(false)
+  })
 })

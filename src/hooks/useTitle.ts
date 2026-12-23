@@ -30,8 +30,10 @@ const useTitle = (title: string | (() => string)) => {
   onCleanup(() => {
     // document.title = pre;
     delete effects[cid]
-    for (const key in valids) {
-      effects[key] = true
+    // the titles this one took over name the page again (`in` walked the
+    // array's indexes, not the ids in it)
+    for (const key of valids) {
+      if (key in effects) effects[key] = true
     }
   })
 }

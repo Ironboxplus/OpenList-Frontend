@@ -17,3 +17,16 @@ export const pollFailed = (h: PollHealth): PollHealth => {
 }
 
 export const pollSucceeded = (): PollHealth => healthy
+
+export const MAX_POLL_DELAY = 30_000
+
+/**
+ * The wait before the next poll: `base` while it answers, doubling with each
+ * failure in a row up to `max`, so a backend that is down is not asked at the
+ * full rate for as long as the page is open.
+ */
+export const pollDelay = (
+  base: number,
+  failures: number,
+  max = MAX_POLL_DELAY,
+) => Math.min(base * 2 ** failures, max)

@@ -1,7 +1,15 @@
 import { afterEach, describe, expect, it } from "vitest"
 import { ObjStore, pageOf, setSingleFileShare, setViewerPath } from "~/store"
 import { Obj, ObjType } from "~/types"
-import { drawable, takeRestore, whereOf } from "../state"
+import {
+  apply,
+  dockPath,
+  drawable,
+  overlay,
+  SOUNDING_PREVIEWS,
+  takeRestore,
+  whereOf,
+} from "../state"
 
 const file = (name: string, type: ObjType, size = 10) =>
   ({ name, type, size, is_dir: false }) as Obj
@@ -90,5 +98,34 @@ describe("the page of an address", () => {
     setViewerPath("/@s/abc")
     setSingleFileShare(true)
     expect(pageOf("/@s/abc")).toBe("/@s/abc")
+  })
+})
+
+describe("one player at a time (P1-9)", () => {
+  afterEach(() => apply(undefined))
+  it("opening the docked video with another player closes the dock", () => {
+    apply("/v/a.mp4", "dock")
+    expect(dockPath()).toBe("/v/a.mp4")
+    apply("/v/a.mp4", "doc", "video", true)
+    expect(dockPath()).toBeUndefined()
+    expect(overlay()?.path).toBe("/v/a.mp4")
+  })
+  it("another sounding file over the dock replaces it", () => {
+    apply("/v/a.mp4", "dock")
+    apply("/v/song.flac", "doc", undefined, true)
+    expect(dockPath()).toBeUndefined()
+  })
+  it("an image or a document over the dock leaves it playing", () => {
+    apply("/v/a.mp4", "dock")
+    apply("/v/b.jpg", "image")
+    expect(dockPath()).toBe("/v/a.mp4")
+    apply("/v/c.pdf", "doc", "pdf", false)
+    expect(dockPath()).toBe("/v/a.mp4")
+  })
+  it("knows which previews sound", () => {
+    for (const k of ["video", "audio", "aliyun_video", "video360"])
+      expect(SOUNDING_PREVIEWS.has(k)).toBe(true)
+    for (const k of ["pdf", "image", "markdown", "text_editor"])
+      expect(SOUNDING_PREVIEWS.has(k)).toBe(false)
   })
 })

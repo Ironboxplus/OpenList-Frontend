@@ -7,7 +7,12 @@ import type {
   SyncSnapshot,
   SyncSpec,
 } from "~/platform/contracts/task"
-import { api, legacyCode, type ApiResult } from "~/platform/api/client"
+import {
+  api,
+  endpointMissingError,
+  legacyCode,
+  type ApiResult,
+} from "~/platform/api/client"
 import type { Resp } from "~/types"
 import type { TacheRaw, TacheType, TaskAction } from "./adapter"
 
@@ -17,8 +22,11 @@ const toResult = async <T>(call: Promise<ApiResult<T>>): Promise<Result<T>> => {
   const out = await call
   if (out.ok) return { code: 200, message: "success", data: out.data }
   const { error } = out
+  const code = legacyCode(error)
   return {
-    code: legacyCode(error),
+    // An older backend's HTML page for a route it lacks counts as the 404 it
+    // stands for, which is what the callers ask about (P1-19).
+    code: code === 0 && endpointMissingError(error) ? 404 : code,
     message: error.message,
     data: null as T,
     transport: error.category,
@@ -75,9 +83,7 @@ export const postTacheSome = async (
         : {}
     return { kind: "ok", errors }
   }
-  const code = legacyCode(out.error)
-  const notApi = out.error.httpStatus === 200 && code === 0
-  if (code === 404 || code === 405 || notApi) return { kind: "unsupported" }
+  if (endpointMissingError(out.error)) return { kind: "unsupported" }
   return { kind: "error", message: out.error.message }
 }
 

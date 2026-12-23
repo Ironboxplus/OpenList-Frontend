@@ -117,6 +117,8 @@ export const apply = (
   path: string | undefined,
   where?: Where,
   preview?: string,
+  /** The document viewer opens a player that sounds (see SOUNDING_PREVIEWS). */
+  sounding = false,
 ) => {
   batch(() => {
     if (!path || !where) {
@@ -134,8 +136,22 @@ export const apply = (
     )
     setDialogPath(where === "dialog" ? path : undefined)
     if (where === "dock") setDockPath(path)
+    // One player at a time: the docked video stays under an image or a
+    // document, but not under another player (P1-9: "open with Artplayer"
+    // on the docked video played both soundtracks).
+    else if (where === "doc" && (sounding || dockPath() === path))
+      setDockPath(undefined)
   })
 }
+
+/** Previews that play sound: opened over the dock, they replace it. */
+export const SOUNDING_PREVIEWS: ReadonlySet<string> = new Set([
+  "video",
+  "audio",
+  "aliyun_video",
+  "video360",
+  "movi_video",
+])
 
 // ---- navigation: the router of the page, bound by ViewerHost
 interface Nav {

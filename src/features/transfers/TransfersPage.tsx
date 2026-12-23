@@ -1,116 +1,79 @@
-import { focusRing } from "~/components/ui/focus"
+// The transfers page: one row per user operation (a folder upload, a folder
+// copy, an offline download and its transfers, a sync job), in an order the
+// page names, with what needs the user first. Files fold out in place; the
+// drawer has everything about one operation.
 import { useSearchParams } from "@solidjs/router"
 import {
+  TbArrowDown,
   TbChevronDown,
-  TbChevronRight,
+  TbPlayerPause,
   TbPlus,
-  TbSearch,
   TbSettings,
+  TbTrash,
+  TbX,
 } from "solid-icons/tb"
 import {
+  batch,
   createEffect,
   createMemo,
   createSignal,
   For,
-  type JSX,
+  on,
   onCleanup,
   onMount,
   Show,
+  untrack,
 } from "solid-js"
 import { Button } from "~/components/ui/button"
-import { ChipTabs } from "~/components/ui/chip-tabs"
-import { DataState } from "~/components/ui/data-state"
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "~/components/ui/dropdown-menu"
-import { Input } from "~/components/ui/input"
+import { Fold } from "~/components/ui/collapsible"
 import { Skeleton } from "~/components/ui/skeleton"
 import { useRouter, useT, useTitle } from "~/hooks"
-import {
-  filesLinkFor,
-  touchesPath,
-  type OpenTarget,
-} from "../files/tasks-for-path"
-import { useTopBarSlots } from "../shell/topbar-slot"
 import { me } from "~/store"
 import { UserMethods } from "~/types"
-import type { UnifiedTask } from "~/platform/contracts/task"
 import { cn } from "~/utils/cn"
 import { joinBase } from "~/utils/path"
-import {
-  FILTER_KEYS,
-  isFilterKey,
-  matchesFilter,
-  matchesQuery,
-  sectionOf,
-  tacheTypesOf,
-  TACHE_OPS,
-  type FilterKey,
-  type TaskAction,
-} from "./adapter"
+import { filesLinkFor, touchesPath } from "../files/tasks-for-path"
+import { useTopBarSlots } from "../shell/topbar-slot"
+import { isFilterKey } from "./adapter"
 import { BandwidthPopover } from "./BandwidthPopover"
+import { formatBytes } from "./format"
 import { NewSyncDialog } from "./NewSyncDialog"
+import { createTransferActions, createFlash } from "./ops/actions"
+import { OpsContext, createMediaQuery, type Ops } from "./ops/context"
+import { DetailSheet } from "./ops/DetailSheet"
+import { createFlip } from "./ops/flip"
+import { Overview, totalsOf, type Focus } from "./ops/Overview"
+import { TaskRow } from "./ops/TaskRow"
+import { fmtInt, groupTitle, searchHay, sortText, tk } from "./ops/text"
+import { Toolbar, type KindFilter } from "./ops/Toolbar"
+import { createClock, createViews } from "./ops/views"
 import { transfers } from "./service"
-import { TaskCard } from "./TaskCard"
-import { TaskDetail } from "./TaskDetail"
+import {
+  compareViews,
+  movedCount,
+  sortKeyInfo,
+  type SortKey,
+  type View,
+} from "./sorting"
+import { canStage, COMMIT_MS } from "./staged"
 
-export const DONE_LIMIT = 50
 const TRANSFER_SETTINGS = "/@manage/settings/transfer"
 
-const GRID =
-  "grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4"
+const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v)
 
-const Section = (props: {
-  title: string
-  count: number
-  actions?: JSX.Element
-  collapsible?: boolean
-  open?: boolean
-  onToggle?: () => void
-  testid: string
-  children: JSX.Element
-}) => (
-  <section data-testid={props.testid} class="flex flex-col gap-3">
-    <div class="flex flex-wrap items-center gap-2">
-      <Show
-        when={props.collapsible}
-        fallback={<h2 class="text-base font-semibold">{props.title}</h2>}
-      >
-        <button
-          type="button"
-          class={cn(
-            focusRing,
-            "flex min-h-8 items-center gap-1 rounded-sm bg-transparent text-base font-semibold text-foreground",
-          )}
-          aria-expanded={props.open}
-          onClick={props.onToggle}
-        >
-          <Show when={props.open} fallback={<TbChevronRight class="size-4" />}>
-            <TbChevronDown class="size-4" />
-          </Show>
-          {props.title}
-        </button>
-      </Show>
-      <span class="rounded-full bg-muted px-2 py-0.5 text-xs text-muted-foreground">
-        {props.count}
-      </span>
-      <div class="ml-auto flex gap-2">{props.actions}</div>
-    </div>
-    <Show when={!props.collapsible || props.open}>{props.children}</Show>
-  </section>
-)
+const matches = (v: View, q: string) => {
+  if (!q) return true
+  const s = q.toLowerCase()
+  return searchHay(v).some((x) => x?.toLowerCase().includes(s))
+}
+
+type PinReason = "expanded" | "manual"
 
 const TransfersPage = () => {
   const t = useT()
   useTitle(() => t("transfers.title"))
   const [params, setParams] = useSearchParams()
   const { to } = useRouter()
-  const [newOpen, setNewOpen] = createSignal(false)
-  const [doneOpen, setDoneOpen] = createSignal(false)
-  const [selectedId, setSelectedId] = createSignal<string>()
 
   // A fast cadence while this page is open (and something is running).
   const release = transfers.watch()
@@ -119,8 +82,10 @@ const TransfersPage = () => {
     transfers.openJob(undefined)
   })
 
+  // ---- who may see what --------------------------------------------------
   const isAdmin = () => UserMethods.is_admin(me())
   const syncOn = () => isAdmin() && transfers.syncAvailable()
+  const [newOpen, setNewOpen] = createSignal(false)
   useTopBarSlots(() => ({
     right: () => (
       <Show when={isAdmin()}>
@@ -157,12 +122,6 @@ const TransfersPage = () => {
       </Show>
     ),
   }))
-
-  const filter = createMemo<FilterKey>(() => {
-    const v = Array.isArray(params.type) ? params.type[0] : params.type
-    const k = isFilterKey(v) ? v : "all"
-    return k === "sync" && !syncOn() ? "all" : k
-  })
   // The command palette opens the new-job dialog through ?new=sync.
   createEffect(() => {
     if (params.new === undefined) return
@@ -171,275 +130,525 @@ const TransfersPage = () => {
     if (params.new === "sync" && syncOn()) setNewOpen(true)
     setParams({ new: undefined }, { replace: true })
   })
-  const chips = () => FILTER_KEYS.filter((k) => k !== "sync" || syncOn())
 
-  // ?path=/dir narrows the list to tasks that touch that folder (the Files
-  // page links here from its status card).
+  // ---- data --------------------------------------------------------------
+  // Finished sync jobs (the sync API's history) are rows too, and a ?task=
+  // link can point at one.
+  const [historyLoaded, setHistoryLoaded] = createSignal(false)
+  onMount(() => {
+    void transfers.loadHistory().finally(() => setHistoryLoaded(true))
+    // the user is looking at the failures now: the badge dot goes (P1-1)
+    transfers.markFailedSeen()
+  })
+  createEffect(
+    on(
+      () => transfers.failedUnseenCount(),
+      (n) => {
+        if (n > 0 && !document.hidden) transfers.markFailedSeen()
+      },
+    ),
+  )
+  const allTasks = createMemo(() => {
+    const live = transfers.tasks()
+    const ids = new Set(live.map((x) => x.id))
+    return [...live, ...transfers.history().filter((x) => !ids.has(x.id))]
+  })
+  const { views, byId, viewOfTask } = createViews(allTasks)
+  const clock = createClock()
+
+  // ---- what the user chose -----------------------------------------------
+  const query = () => String(one(params.q) ?? "")
+  const kind = createMemo<KindFilter>(() => {
+    const v = one(params.type)
+    const k = isFilterKey(v) ? v : "all"
+    return k === "sync" && !syncOn() ? "all" : k
+  })
+  // ?path=/dir narrows the list to operations that touch that folder (the
+  // Files page links here from its status card).
   const pathFilter = createMemo(() => {
-    const v = Array.isArray(params.path) ? params.path[0] : params.path
+    const v = one(params.path)
     return v && v.startsWith("/") ? v : undefined
   })
-  // ?q= narrows by title and paths on top of the type and path filters.
-  const query = createMemo(() =>
-    String(Array.isArray(params.q) ? params.q[0] : (params.q ?? "")),
-  )
-  const inFilter = createMemo(() =>
-    transfers
-      .tasks()
-      .filter(
-        (tk) =>
-          matchesFilter(tk, filter()) &&
-          matchesQuery(tk, query()) &&
-          (!pathFilter() || touchesPath(tk, pathFilter()!)),
-      ),
-  )
-  const bySection = (s: "active" | "failed" | "done") =>
-    inFilter().filter((tk) => sectionOf(tk.state) === s)
-  const active = createMemo(() => bySection("active"))
-  const failed = createMemo(() => bySection("failed"))
-  const done = createMemo(() => bySection("done"))
+  const [focus, setFocus] = createSignal<Focus>()
+  const [sortKey, setSortKey] = createSignal<SortKey>("status")
+  const [desc, setDesc] = createSignal(false)
+  const [expanded, setExpanded] = createSignal<ReadonlySet<string>>(new Set())
+  const [historyOpen, setHistoryOpen] = createSignal(false)
+  const [detailId, setDetailId] = createSignal<string>()
+  const [detailOpen, setDetailOpen] = createSignal(false)
+  const wide = createMediaQuery("(min-width: 640px)")
 
-  const history = createMemo(() => {
-    const ids = new Set(transfers.tasks().map((tk) => tk.id))
-    return transfers.history().filter((tk) => !ids.has(tk.id))
+  const passes = (v: View) =>
+    (kind() === "all" || v.g.kind === kind()) &&
+    matches(v, query().trim()) &&
+    (!pathFilter() || v.g.members.some((m) => touchesPath(m, pathFilter()!))) &&
+    (focus() === "failed"
+      ? v.s.counts.failed > 0
+      : focus() === "stalled"
+        ? v.s.staleSince !== undefined
+        : true)
+
+  const mainViews = createMemo(() => views().filter((v) => v.s.tier < 4))
+  // History follows the order the toolbar names; "status first" has nothing
+  // to rank there (every row has ended), so it lists the latest ended first.
+  const historyViews = createMemo(() => {
+    const list = views().filter((v) => v.s.tier === 4 && passes(v))
+    return sortKey() === "status"
+      ? list.sort(
+          (a, b) =>
+            (b.s.endedAt ?? b.s.createdAt) - (a.s.endedAt ?? a.s.createdAt) ||
+            (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
+        )
+      : list.sort(compareViews(sortKey(), desc()))
   })
-  // Recently finished sync jobs belong in the default view too; the store
-  // skips non-admins and backends without the sync API.
-  onMount(() => void transfers.loadHistory())
+  /** A sync job's history is the sync API's; the task endpoints cannot delete it. */
+  const clearableHistory = createMemo(() =>
+    historyViews().filter((v) => v.g.kind !== "sync"),
+  )
+  const liveOrder = createMemo(() =>
+    mainViews()
+      .filter(passes)
+      .sort(compareViews(sortKey(), desc()))
+      .map((v) => v.id),
+  )
 
-  const selected = createMemo<UnifiedTask | undefined>(() => {
-    const id = selectedId()
-    if (!id) return undefined
-    return (
-      transfers.tasks().find((tk) => tk.id === id) ??
-      transfers.history().find((tk) => tk.id === id)
+  // ---- automatic reordering, and pausing it -------------------------------
+  // While paused the rows keep their places (numbers still move); rows that
+  // join go to the end, rows that leave go. The page says why it is paused
+  // and how many rows would move.
+  const [pinned, setPinned] = createSignal<readonly string[]>()
+  const [pinReason, setPinReason] = createSignal<PinReason>()
+  const shown = createMemo(() => {
+    const live = liveOrder()
+    const pin = pinned()
+    if (!pin) return live
+    const set = new Set(live)
+    const kept = pin.filter((id) => set.has(id))
+    const keptSet = new Set(kept)
+    return [...kept, ...live.filter((id) => !keptSet.has(id))]
+  })
+  const moved = createMemo(() =>
+    pinned() ? movedCount(shown(), liveOrder()) : 0,
+  )
+  const pause = (reason: PinReason) =>
+    batch(() => {
+      setPinned(untrack(shown))
+      setPinReason(reason)
+    })
+  const resume = () =>
+    batch(() => {
+      setPinned(undefined)
+      setPinReason(undefined)
+    })
+  const applyLatest = () => setPinned(untrack(liveOrder))
+  /** A change the user asked for reorders at once, paused or not. */
+  const userReorder = (fn: () => void) => {
+    batch(fn)
+    if (untrack(pinned)) setPinned(untrack(liveOrder))
+  }
+
+  // ---- rows that move glide ----------------------------------------------
+  let listEl: HTMLDivElement | undefined
+  createFlip(() => listEl, shown)
+
+  // ---- actions -----------------------------------------------------------
+  const { flashing, flashRows } = createFlash()
+  const open = (path: string) => {
+    setDetailOpen(false)
+    to(filesLinkFor({ dir: path }))
+  }
+  const actions = createTransferActions({
+    t,
+    store: transfers,
+    flashRows,
+    open,
+    onRemoveGroup: () => setDetailOpen(false),
+  })
+  const openDetail = (id: string) => {
+    setDetailId(id)
+    setDetailOpen(true)
+    const v = untrack(byId).get(id)
+    if (v?.g.sync) transfers.openJob(v.g.sync.id)
+  }
+  const ops: Ops = {
+    ...actions,
+    now: clock,
+    isOpen: (id) => expanded().has(id),
+    toggle: (id) => {
+      const next = new Set(expanded())
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      setExpanded(next)
+      if (next.size > 0 && !pinned()) pause("expanded")
+      if (next.size === 0 && pinReason() === "expanded") resume()
+    },
+    detail: openDetail,
+    flashing,
+  }
+
+  const clearHistory = () => {
+    const vs = clearableHistory()
+    const kept = historyViews().length - vs.length
+    const ids = vs.flatMap((v) =>
+      v.g.members.filter((m) => canStage(m, "delete")).map((m) => m.id),
     )
+    actions.run(
+      "delete",
+      ids,
+      () => tk(t, "toast.history_cleared", { n: fmtInt(vs.length) }),
+      tk(t, "toast.removed_desc", { s: COMMIT_MS / 1000 }) +
+        (kept > 0 ? tk(t, "toast.history_sync_kept", { n: fmtInt(kept) }) : ""),
+      [],
+    )
+  }
+
+  // ---- the numbers on top -------------------------------------------------
+  const totals = createMemo(() => totalsOf(views()))
+  const kindCounts = createMemo(() => {
+    const c: Partial<Record<View["g"]["kind"], number>> = {}
+    for (const v of views()) c[v.g.kind] = (c[v.g.kind] ?? 0) + 1
+    return c
   })
 
-  const open = (tk: UnifiedTask) => {
-    setSelectedId(tk.id)
-    if (tk.legacy.kind === "sync") transfers.openJob(tk.legacy.snapshot.id)
+  const pinText = () => {
+    if (pinReason() === "expanded") {
+      const names = [...expanded()]
+        .map((id) => byId().get(id))
+        .filter((v): v is View => !!v)
+        .map((v) => groupTitle(t, v.g))
+      return tk(t, "pin.expanded", {
+        name: names[0] ?? tk(t, "pin.a_task"),
+        more: names.length > 1 ? tk(t, "pin.more", { n: names.length }) : "",
+      })
+    }
+    return tk(t, "pin.manual")
   }
-  const close = () => {
-    setSelectedId(undefined)
-    transfers.openJob(undefined)
+
+  // ---- a filter that only history answers ---------------------------------
+  // Searching or picking a kind whose rows have all ended would leave the
+  // main list empty above a folded history: unfold it and say so in a line.
+  const filtering = () =>
+    !!(query().trim() || kind() !== "all" || focus() || pathFilter())
+  const onlyInHistory = createMemo(
+    () => filtering() && shown().length === 0 && historyViews().length > 0,
+  )
+  createEffect(on(onlyInHistory, (yes) => yes && setHistoryOpen(true)))
+
+  const setFocusTo = (f: Focus | undefined) => {
+    userReorder(() => setFocus(f))
+    if (f === "failed") transfers.markFailedSeen()
   }
-  // ?task=<id> opens that task's detail once the list has loaded, then drops
-  // the parameter so closing the detail does not reopen it.
+  const clearFilters = () =>
+    userReorder(() => {
+      setFocus(undefined)
+      setParams(
+        { q: undefined, type: undefined, path: undefined },
+        { replace: true },
+      )
+    })
+
+  // ---- ?task=<id> ---------------------------------------------------------
+  // Opens the drawer of the row the task is in, once the list (and the sync
+  // history, which a finished job is in) has loaded, then drops the parameter
+  // so closing the drawer does not reopen it.
   createEffect(() => {
-    const raw = Array.isArray(params.task) ? params.task[0] : params.task
+    const raw = one(params.task)
     if (!raw || !transfers.loaded()) return
-    const tk = transfers.tasks().find((x) => x.id === raw)
-    if (tk) open(tk)
+    if (raw.startsWith("sync:") && !historyLoaded()) return
+    const v = untrack(() => viewOfTask(raw))
+    if (v) {
+      if (v.s.tier === 4) setHistoryOpen(true)
+      openDetail(v.id)
+      flashRows([v.id])
+    }
     setParams({ task: undefined }, { replace: true })
   })
-  const openPath = (target: OpenTarget) => {
-    close()
-    to(filesLinkFor(target))
-  }
-  const onAction = (tk: UnifiedTask, a: TaskAction) => {
-    void transfers.act(tk.id, a)
-  }
 
-  const bulkTypes = () => tacheTypesOf(filter())
-  const canBulk = (a: TaskAction) =>
-    bulkTypes().some((ty) => TACHE_OPS[ty].includes(a))
+  const detailView = () => {
+    const id = detailId()
+    return id === undefined ? undefined : byId().get(id)
+  }
+  const closeDetail = () => {
+    setDetailOpen(false)
+    transfers.openJob(undefined)
+  }
+  // a drawer whose row went away (cleared, or regrouped) closes
+  createEffect(() => {
+    if (detailOpen() && detailId() !== undefined && !detailView())
+      setDetailOpen(false)
+  })
 
-  const cards = (list: UnifiedTask[]) => (
-    <div class={GRID}>
-      <For each={list}>
-        {(tk) => (
-          <TaskCard
-            task={tk}
-            onOpen={open}
-            onAction={onAction}
-            onOpenPath={openPath}
-          />
-        )}
-      </For>
-    </div>
-  )
-  const empty = (key: string) => (
-    <DataState empty emptyText={t(`transfers.empty.${key}`)}>
-      {null}
-    </DataState>
+  const row = (id: string, compact?: boolean) => (
+    <Show when={byId().get(id)}>
+      {(v) => <TaskRow v={v()} compact={compact} />}
+    </Show>
   )
 
   return (
-    <div class="mx-auto flex w-full max-w-[1600px] flex-col gap-6 p-4 sm:p-6">
-      {/* the TopBar carries the visible title; this keeps the page landmark */}
-      <h1 class="sr-only">{t("transfers.title")}</h1>
+    <OpsContext.Provider value={ops}>
+      <div class="mx-auto flex w-full max-w-[1200px] flex-col gap-3 px-3 py-4 sm:gap-4 sm:px-6 sm:py-6">
+        {/* the TopBar carries the visible title; this keeps the page landmark */}
+        <h1 class="sr-only">{t("transfers.title")}</h1>
 
-      <Show when={pathFilter()}>
-        {(p) => (
-          <div
-            data-testid="path-filter"
-            class="flex flex-wrap items-center gap-2 rounded-lg border bg-card px-3 py-2 text-sm"
-          >
-            <span class="min-w-0 break-all">
-              {t("transfers.path_filter.showing", { path: p() })}
-            </span>
-            <Button
-              size="sm"
-              variant="outline"
-              class="ml-auto"
-              onClick={() => setParams({ path: undefined })}
+        <Show when={pathFilter()}>
+          {(p) => (
+            <div
+              data-testid="path-filter"
+              class="flex flex-wrap items-center gap-2 rounded-lg border bg-card px-3 py-2 text-sm"
             >
-              {t("transfers.path_filter.clear")}
-            </Button>
-          </div>
-        )}
-      </Show>
-
-      <div class="relative max-w-md">
-        <TbSearch class="pointer-events-none absolute left-2.5 top-2.5 size-4 text-muted-foreground" />
-        <Input
-          type="search"
-          data-testid="task-search"
-          class="pl-8"
-          value={query()}
-          placeholder={t("transfers.search.placeholder")}
-          aria-label={t("transfers.search.placeholder")}
-          onInput={(e) =>
-            setParams(
-              { q: e.currentTarget.value || undefined },
-              { replace: true },
-            )
-          }
-        />
-      </div>
-
-      <ChipTabs
-        label="filter"
-        items={chips().map((k) => ({
-          key: k,
-          label: t(`transfers.filter.${k}`),
-        }))}
-        value={filter()}
-        onChange={(k) =>
-          setParams({ type: k === "all" ? undefined : k }, { replace: true })
-        }
-      />
-
-      <Show
-        when={transfers.loaded()}
-        fallback={
-          <div class={GRID}>
-            <For each={[0, 1, 2]}>
-              {() => <Skeleton class="h-28 rounded-xl" />}
-            </For>
-          </div>
-        }
-      >
-        <Show when={query().trim() && inFilter().length === 0}>
-          <div data-testid="search-no-match">
-            <DataState
-              empty
-              emptyText={t("transfers.search.no_match", { q: query().trim() })}
-            >
-              {null}
-            </DataState>
-          </div>
+              <span class="min-w-0 break-all">
+                {t("transfers.path_filter.showing", { path: p() })}
+              </span>
+              <Button
+                size="sm"
+                variant="outline"
+                class="ml-auto h-9"
+                onClick={() =>
+                  userReorder(() =>
+                    setParams({ path: undefined }, { replace: true }),
+                  )
+                }
+              >
+                {t("transfers.path_filter.clear")}
+              </Button>
+            </div>
+          )}
         </Show>
-        <Section
-          testid="section-active"
-          title={t("transfers.section.active")}
-          count={active().length}
-        >
-          <Show when={active().length > 0} fallback={empty("active")}>
-            {cards(active())}
-          </Show>
-        </Section>
 
-        <Show when={failed().length > 0}>
-          <Section
-            testid="section-failed"
-            title={t("transfers.section.failed")}
-            count={failed().length}
-            actions={
-              <Show when={canBulk("retry_failed")}>
+        <Overview totals={totals()} focus={focus()} onFocus={setFocusTo} />
+
+        <main
+          class="flex flex-col gap-3 rounded-xl bg-[var(--files-card-bg)] p-2.5 shadow-[var(--files-card-shadow)] sm:p-4"
+          data-testid="transfers-main"
+        >
+          <Toolbar
+            query={query()}
+            onQuery={(q) =>
+              userReorder(() =>
+                setParams({ q: q || undefined }, { replace: true }),
+              )
+            }
+            kind={kind()}
+            onKind={(k) =>
+              userReorder(() =>
+                setParams(
+                  { type: k === "all" ? undefined : k },
+                  { replace: true },
+                ),
+              )
+            }
+            counts={kindCounts()}
+            total={views().length}
+            sortKey={sortKey()}
+            desc={desc()}
+            onSort={(key, reverse) =>
+              userReorder(() => {
+                const changed = key !== sortKey()
+                setSortKey(key)
+                setDesc(changed ? sortKeyInfo(key).defaultDesc : reverse)
+              })
+            }
+            paused={!!pinned()}
+            onTogglePause={() => (pinned() ? resume() : pause("manual"))}
+          />
+
+          <Show when={focus()}>
+            {(f) => (
+              <div
+                class="flex flex-wrap items-center gap-2 rounded-lg bg-primary/10 px-3 py-1.5 text-[13px] text-primary"
+                data-testid="focus-bar"
+              >
+                <span class="min-w-0 flex-1">
+                  {tk(t, `focus.${f()}`)}
+                  {tk(t, "focus.count", {
+                    n: fmtInt(shown().length + historyViews().length),
+                  })}
+                </span>
                 <Button
-                  size="sm"
-                  variant="outline"
-                  data-testid="retry-failed"
-                  onClick={() =>
-                    void transfers.actBulk(filter(), "retry_failed")
-                  }
+                  variant="ghost"
+                  class="h-9 gap-1 px-2.5 text-primary"
+                  onClick={() => setFocusTo(undefined)}
                 >
-                  {t("transfers.action.retry_failed")}
+                  <TbX class="size-4" aria-hidden="true" />
+                  {tk(t, "focus.show_all")}
+                </Button>
+              </div>
+            )}
+          </Show>
+
+          <Show when={pinned()}>
+            <div
+              class="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-dashed border-primary/50 px-3 py-1.5 text-[13px]"
+              data-testid="pin-bar"
+              role="status"
+            >
+              <TbPlayerPause
+                class="size-4 shrink-0 text-primary"
+                aria-hidden="true"
+              />
+              <span class="min-w-0 flex-1 text-foreground">
+                {pinText()}
+                <Show when={moved() > 0}>
+                  <span class="text-muted-foreground">
+                    {tk(t, "pin.moved", {
+                      label: sortText(t, sortKey(), "label"),
+                      n: fmtInt(moved()),
+                    })}
+                  </span>
+                </Show>
+              </span>
+              <Show when={moved() > 0}>
+                <Button
+                  variant="ghost"
+                  class="h-9 px-2.5 text-primary"
+                  onClick={applyLatest}
+                  data-testid="apply-latest"
+                >
+                  {tk(t, "pin.apply")}
                 </Button>
               </Show>
+            </div>
+          </Show>
+
+          <Show
+            when={transfers.loaded()}
+            fallback={
+              <div class="flex flex-col gap-2" data-testid="task-list-loading">
+                <For each={[0, 1, 2]}>
+                  {() => <Skeleton class="h-28 rounded-xl" />}
+                </For>
+              </div>
             }
           >
-            {cards(failed())}
-          </Section>
-        </Show>
-
-        <Section
-          testid="section-done"
-          title={t("transfers.section.done")}
-          count={done().length}
-          collapsible
-          open={doneOpen()}
-          onToggle={() => setDoneOpen(!doneOpen())}
-          actions={
-            <Show when={canBulk("clear_done")}>
-              {/* "Succeeded" is a part of "completed": one menu, not two buttons. */}
-              <DropdownMenu placement="bottom-end">
-                <DropdownMenuTrigger
-                  data-testid="clear-menu"
-                  class={cn(
-                    focusRing,
-                    "inline-flex h-8 items-center gap-1 rounded-md border bg-background px-3 text-sm hover:bg-accent hover:text-accent-foreground",
-                  )}
+            <div
+              ref={listEl}
+              class="flex flex-col gap-2"
+              data-testid="task-list"
+            >
+              <For each={shown()}>{(id) => row(id)}</For>
+            </div>
+            <Show when={onlyInHistory()}>
+              <p
+                class="flex items-center gap-1.5 px-1 text-[13px] text-muted-foreground"
+                data-testid="only-history"
+                role="status"
+              >
+                <TbArrowDown class="size-4 shrink-0" aria-hidden="true" />
+                {tk(t, "only_history")}
+              </p>
+            </Show>
+            <Show when={shown().length === 0 && !onlyInHistory()}>
+              <div
+                class="flex flex-col items-center gap-2 rounded-xl border border-dashed border-[var(--card-edge)] px-4 py-10 text-center"
+                data-testid="empty"
+              >
+                <Show
+                  when={filtering()}
+                  fallback={
+                    <p class="text-sm text-foreground">{tk(t, "empty")}</p>
+                  }
                 >
-                  {t("transfers.action.clear")}
-                  <TbChevronDown class="size-3.5" />
-                </DropdownMenuTrigger>
-                <DropdownMenuContent>
-                  <DropdownMenuItem
-                    onSelect={() =>
-                      void transfers.actBulk(filter(), "clear_done")
-                    }
+                  <p
+                    class="text-sm text-foreground"
+                    data-testid="search-no-match"
                   >
-                    {t("transfers.action.clear_done")}
-                  </DropdownMenuItem>
-                  <DropdownMenuItem
-                    onSelect={() =>
-                      void transfers.actBulk(filter(), "clear_succeeded")
-                    }
+                    {tk(t, "no_match")}
+                  </p>
+                  <Button
+                    variant="outline"
+                    class="h-9 px-3"
+                    onClick={clearFilters}
                   >
-                    {t("transfers.action.clear_succeeded")}
-                  </DropdownMenuItem>
-                </DropdownMenuContent>
-              </DropdownMenu>
+                    {tk(t, "clear_filters")}
+                  </Button>
+                </Show>
+              </div>
             </Show>
-          }
-        >
-          <Show when={done().length > 0} fallback={empty("done")}>
-            {cards(done().slice(0, DONE_LIMIT))}
+
+            <section
+              class="mt-1"
+              aria-label={tk(t, "history.label")}
+              data-testid="history"
+            >
+              <div class="flex flex-wrap items-center gap-2 border-t border-[var(--card-edge)] pt-3">
+                <Button
+                  variant="ghost"
+                  class="h-9 min-w-0 flex-1 justify-start gap-2 px-2 text-left"
+                  aria-expanded={historyOpen()}
+                  data-testid="history-toggle"
+                  onClick={() => setHistoryOpen(!historyOpen())}
+                >
+                  <TbChevronDown
+                    class={cn(
+                      "size-4 shrink-0 transition-transform",
+                      historyOpen() && "rotate-180",
+                    )}
+                    aria-hidden="true"
+                  />
+                  <span class="shrink-0 whitespace-nowrap font-semibold">
+                    {tk(t, "history.title")}
+                  </span>
+                  <span
+                    class="truncate font-normal text-muted-foreground"
+                    title={tk(t, "history.tooltip")}
+                  >
+                    {tk(t, "history.summary", {
+                      n: fmtInt(historyViews().length),
+                      size: formatBytes(
+                        historyViews().reduce((n, v) => n + v.s.bytesTotal, 0),
+                      ),
+                    })}
+                    <span class="hidden sm:inline">
+                      {tk(t, "history.hint")}
+                    </span>
+                  </span>
+                </Button>
+                {/* names what it clears; hidden when only sync jobs (which it
+                    cannot clear) are left */}
+                <Show when={clearableHistory().length > 0}>
+                  <Button
+                    variant="ghost"
+                    class="h-9 gap-1.5 px-2.5 text-muted-foreground"
+                    onClick={clearHistory}
+                    data-testid="history-clear"
+                    aria-label={
+                      tk(t, "history.clear_label", {
+                        n: clearableHistory().length,
+                      }) +
+                      (clearableHistory().length < historyViews().length
+                        ? tk(t, "history.clear_label_sync")
+                        : "")
+                    }
+                  >
+                    <TbTrash class="size-4" aria-hidden="true" />
+                    {clearableHistory().length === historyViews().length &&
+                    !filtering()
+                      ? tk(t, "history.clear_all")
+                      : tk(t, "history.clear_n", {
+                          n: fmtInt(clearableHistory().length),
+                        })}
+                  </Button>
+                </Show>
+              </div>
+              <Fold open={historyOpen()}>
+                <div
+                  class="flex flex-col gap-2 pt-2"
+                  data-testid="history-list"
+                >
+                  <For each={historyViews().map((v) => v.id)}>
+                    {(id) => row(id, true)}
+                  </For>
+                </div>
+              </Fold>
+            </section>
           </Show>
-        </Section>
-
-        <Show when={filter() === "sync"}>
-          <Section
-            testid="section-history"
-            title={t("transfers.section.history")}
-            count={history().length}
-          >
-            <Show when={history().length > 0} fallback={empty("history")}>
-              {cards(history())}
-            </Show>
-          </Section>
-        </Show>
-      </Show>
-
-      <TaskDetail
-        task={selected()}
-        syncDetail={transfers.detail()}
-        onClose={close}
-        onAction={onAction}
-        onOpenPath={openPath}
+        </main>
+      </div>
+      <DetailSheet
+        open={detailOpen()}
+        v={detailView()}
+        wide={wide()}
+        onClose={closeDetail}
       />
       <Show when={syncOn()}>
         <NewSyncDialog
@@ -447,13 +656,13 @@ const TransfersPage = () => {
           onOpenChange={setNewOpen}
           onCreated={(snap) => {
             void transfers.refresh({ full: false }).then(() => {
-              setSelectedId(`sync:${snap.id}`)
-              transfers.openJob(snap.id)
+              const v = untrack(() => viewOfTask(`sync:${snap.id}`))
+              if (v) openDetail(v.id)
             })
           }}
         />
       </Show>
-    </div>
+    </OpsContext.Provider>
   )
 }
 

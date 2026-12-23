@@ -180,8 +180,13 @@ export const ImageViewer = () => {
     await nextFrame() // the portal is laid out
     const o = entryOf(p)
     if (!stage || !o || my !== seq) return
-    current = await place(o, p)
-    if (my !== seq) return
+    const placed = await place(o, p)
+    // closed (or moved on) while the picture loaded: its <img> goes too
+    if (my !== seq) {
+      placed.img.remove()
+      return
+    }
+    current = placed
     const { img, box } = current
     fadeChrome(true)
     if (reduced() || !visible(tb)) {
@@ -342,7 +347,9 @@ export const ImageViewer = () => {
     <DialogPrimitive.Root
       open={!!shown()}
       onOpenChange={(o) => {
-        if (!o && current) closeCurrent()
+        // Escape while the picture still loads closes it too (P1-9); a
+        // viewer already closing (its address moved on) is left alone
+        if (!o && path()) closeCurrent()
       }}
     >
       <DialogPrimitive.Portal>

@@ -67,6 +67,7 @@ const Preview = () => {
     const index = videos().findIndex((f) => f.name === objStore.obj.name)
     if (index > 0) replace(videos()[index - 1].name)
   }
+  // assigned once the answer came (it may never come, see onMount)
   let player: Artplayer
   let option: Option = {
     id: path(),
@@ -303,8 +304,13 @@ const Preview = () => {
       method: "video_preview",
     }),
   )
+  // P1-10: left before the answer came, the player and its 14-minute timer
+  // were still made (and never destroyed); a failed answer had no player, and
+  // the error handler below it threw.
+  let disposed = false
   onMount(async () => {
     const resp = await post()
+    if (disposed) return
     setWarnVisible(resp.code !== 200)
     handleResp(resp, (data) => {
       const list =
@@ -364,21 +370,22 @@ const Preview = () => {
         if (!autoNext()) return
         next_video()
       })
+      player.on("error", () => {
+        if (player.video.crossOrigin) {
+          console.log(
+            "Error detected. Trying to remove Cross-Origin attribute. Screenshot may not be available.",
+          )
+          player.video.crossOrigin = null
+        }
+      })
       interval = window.setInterval(resetPlayUrl, 1000 * 60 * 14)
-    })
-    player.on("error", () => {
-      if (player.video.crossOrigin) {
-        console.log(
-          "Error detected. Trying to remove Cross-Origin attribute. Screenshot may not be available.",
-        )
-        player.video.crossOrigin = null
-      }
     })
   })
   let interval: number
   let curSeek: number
   async function resetPlayUrl() {
     const resp = await post()
+    if (disposed || !player) return
     handleResp(resp, async (data) => {
       const list =
         data.video_preview_play_info.live_transcoding_task_list.filter(
@@ -395,18 +402,22 @@ const Preview = () => {
           default: i === list.length - 1,
         }
       })
+      const art = player
+      if (!art) return
       option.quality = quality
-      player.quality = quality
-      curSeek = player.currentTime
-      let curPlaying = player.playing
-      await player.switchUrl(quality[quality.length - 1].url)
-      if (!curPlaying) player.pause()
+      art.quality = quality
+      curSeek = art.currentTime
+      let curPlaying = art.playing
+      await art.switchUrl(quality[quality.length - 1].url)
+      if (disposed) return
+      if (!curPlaying) art.pause()
       setTimeout(() => {
-        player.seek = curSeek
+        if (!disposed) art.seek = curSeek
       }, 1000)
     })
   }
   onCleanup(() => {
+    disposed = true
     setShouldKeepState(false)
     if (player) {
       player.fullscreenWeb = false

@@ -1,25 +1,59 @@
 import { Badge } from "~/components/ui/badge"
 import { Progress } from "~/components/ui/progress"
-import { Show, createMemo, createSignal, onCleanup, onMount } from "solid-js"
+import {
+  Show,
+  createEffect,
+  createMemo,
+  createSignal,
+  onCleanup,
+} from "solid-js"
 import { recordError } from "~/features/notifications/service"
 import { useT } from "~/hooks"
+import { endpointMissing } from "~/platform/api/classify"
+import { me } from "~/store"
 import {
   handleRespWithoutNotify,
   loadingSummary,
   r,
   type LoadingSnapshot,
 } from "~/utils"
-import { healthy, pollFailed, pollSucceeded } from "./poll-health"
-import type { Resp } from "~/types"
+import {
+  MAX_POLL_DELAY,
+  healthy,
+  pollDelay,
+  pollFailed,
+  pollSucceeded,
+} from "./poll-health"
+import { UserMethods, type Resp } from "~/types"
 import { cn } from "~/utils/cn"
 
-const POLL_INTERVAL = 1500
+export const POLL_INTERVAL = 1500
+export const MAX_POLL_INTERVAL = MAX_POLL_DELAY
+
+/** The wait before the next poll, after `failures` failures in a row. */
+export const nextPollDelay = (failures: number) =>
+  pollDelay(POLL_INTERVAL, failures)
+
+/**
+ * Answers that asking again will not change: the endpoint is not there (an
+ * older backend) or not for this user (403), or the session is over (401).
+ */
+const settled = (resp: unknown) => {
+  if (endpointMissing(resp)) return true
+  const code = (resp as { code?: unknown } | undefined)?.code
+  return code === 401 || code === 403
+}
 
 /**
  * A thin, self-dismissing status bar that polls the backend storage loading
  * progress (/admin/storage/loading) and shows how many drivers have finished
  * initialising. It renders nothing once loading is complete, so an already-warm
  * instance shows no flicker. Admin-only endpoint, so mount it in the manage area.
+ *
+ * P1-18: it polled every 1.5s for good where the answer could never change: as
+ * a user who is not an admin (the manage area is theirs too), and on an older
+ * backend without the endpoint. It now asks only as an admin, stops on such an
+ * answer, and waits longer after each failure in a row.
  */
 export const StorageLoadingBar = () => {
   const t = useT()
@@ -50,6 +84,12 @@ export const StorageLoadingBar = () => {
     let failed = false
     try {
       const resp: Resp<LoadingSnapshot> = await r.get("/admin/storage/loading")
+      if (settled(resp)) {
+        // a 401 still takes the user to sign in, as any request does
+        handleRespWithoutNotify(resp)
+        stopped = true
+        return
+      }
       handleRespWithoutNotify(
         resp,
         (data) => {
@@ -74,10 +114,16 @@ export const StorageLoadingBar = () => {
     }
     const s = snap()
     if (stopped || (s && loadingSummary(s).done)) return
-    timer = window.setTimeout(poll, POLL_INTERVAL)
+    timer = window.setTimeout(poll, nextPollDelay(health().failures))
   }
 
-  onMount(poll)
+  // once it is known to be an admin's page
+  let started = false
+  createEffect(() => {
+    if (started || !UserMethods.is_admin(me())) return
+    started = true
+    void poll()
+  })
   onCleanup(() => {
     stopped = true
     if (timer) clearTimeout(timer)

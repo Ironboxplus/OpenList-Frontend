@@ -212,6 +212,28 @@ describe("transfer settings", () => {
     ).toBe("10.0 MiB/s")
   })
 
+  // P1-19: an older backend without sync answers the route it lacks with its
+  // HTML page (a proxy may say 404); the card stayed, showing that as an error.
+  it("has no sync bandwidth card on a backend without sync", async () => {
+    for (const answer of [
+      { __failure: "<!doctype html><html></html>" },
+      { __failure: { code: 404, message: "404 page not found" } },
+    ]) {
+      mockApi({
+        "GET /admin/setting/list": () => structuredClone(settings),
+        "GET /admin/sync/bwlimit": () => answer,
+        "GET /admin/driver/list": () => structuredClone(DRIVERS),
+        "GET /admin/storage/list": () => ({ content: [], total: 0 }),
+      })
+      const { unmount } = renderPage(() => <Transfer />)
+      await settle()
+      expect(card("sync-bandwidth")).toBeNull()
+      expect(card("task-threads")).toBeTruthy()
+      expect(document.querySelector("[role=alert]")).toBeNull()
+      unmount()
+    }
+  })
+
   it("lists each storage's connections per file, read-only, linked to the storage", async () => {
     renderPage(() => <Transfer />)
     await settle()

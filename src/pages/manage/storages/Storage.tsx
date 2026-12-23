@@ -1,35 +1,46 @@
 import { Show } from "solid-js"
 import { Progress } from "~/components/ui/progress"
-import { StatusBadge } from "~/components/ui/status-badge"
+import { StatusBadge, type StatusTone } from "~/components/ui/status-badge"
 import { useT } from "~/hooks"
 import { MountDetails, Storage } from "~/types"
 import { plainText } from "~/utils/str"
 import { nearlyFull, toReadableUsage, usedPercentage } from "~/utils"
 
-/** "work" is healthy, "disabled" is off; anything else is the failure text. */
+/** States the backend names (any other status is the failure text). */
+const KNOWN_STATUS = {
+  work: "success",
+  disabled: "neutral",
+  // being loaded again (a config change, a reconnect): neither broken nor off
+  reloading: "info",
+} as const satisfies Record<string, StatusTone>
+
+const isKnown = (s: string): s is keyof typeof KNOWN_STATUS =>
+  Object.prototype.hasOwnProperty.call(KNOWN_STATUS, s)
+
+/** "work" is healthy, "disabled" is off, "reloading" is on its way back; anything else is the failure text. */
 export const StorageStatus = (props: { storage: Storage }) => {
   const t = useT()
   return (
     <Show
-      when={
-        props.storage.status !== "work" && props.storage.status !== "disabled"
-      }
+      when={isKnown(props.storage.status) && props.storage.status}
       fallback={
         <StatusBadge
-          tone={props.storage.status === "work" ? "success" : "neutral"}
-          label={t(
-            `storages.table_fields.status.${props.storage.status}`,
-            undefined,
-            props.storage.status,
-          )}
+          tone="error"
+          label={t("common.error")}
+          detail={plainText(props.storage.status)}
         />
       }
     >
-      <StatusBadge
-        tone="error"
-        label={t("common.error")}
-        detail={plainText(props.storage.status)}
-      />
+      {(status) => (
+        <StatusBadge
+          tone={KNOWN_STATUS[status() as keyof typeof KNOWN_STATUS]}
+          label={t(
+            `storages.table_fields.status.${status()}`,
+            undefined,
+            status(),
+          )}
+        />
+      )}
     </Show>
   )
 }

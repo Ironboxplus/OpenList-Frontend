@@ -493,15 +493,20 @@ export const createTransfersStore = (deps: StoreDeps) =>
      * Declare that a view that wants fast updates (Transfers page, Task Center
      * drawer) is open. Returns a release function.
      */
+    /**
+     * Poll at the fast rate until the returned function is called. Reads no
+     * signal on the caller's behalf: an effect that watches re-runs only for
+     * what it reads itself.
+     */
     const watch = (): (() => void) => {
       viewers++
-      schedule()
+      untrack(schedule)
       let released = false
       return () => {
         if (released) return
         released = true
         viewers--
-        schedule()
+        untrack(schedule)
       }
     }
 

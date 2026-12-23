@@ -76,7 +76,7 @@ export const DialogPresence = (props: {
 export const DialogCloseButton = (props: { class?: string }) => (
   <DialogPrimitive.CloseButton
     class={cn(
-      "absolute right-2 top-2 inline-flex size-8 items-center justify-center rounded-sm bg-transparent text-foreground opacity-70 ring-offset-background transition-[opacity,box-shadow] hover:opacity-100 outline-none! focus-visible:ring-[1.5px] focus-visible:ring-ring focus-visible:ring-offset-2 disabled:pointer-events-none",
+      "absolute right-2 top-2 inline-flex size-9 items-center justify-center rounded-sm bg-transparent text-foreground opacity-70 ring-offset-background transition-[opacity,box-shadow] hover:opacity-100 outline-none! focus-visible:ring-[1.5px] focus-visible:ring-ring focus-visible:ring-offset-2 disabled:pointer-events-none",
       props.class,
     )}
   >
@@ -121,22 +121,23 @@ export const DialogContent = <T extends ValidComponent = "div">(
       {(refs) => (
         <>
           <DialogOverlay ref={refs.scrim} />
-          <div class="fixed inset-0 z-[1500] flex items-center justify-center">
-            <DialogPrimitive.Content
-              data-motion="dialog"
-              ref={withRef(refs.panel, local.ref)}
-              class={cn(
-                "fixed left-[50%] top-[50%] z-[1500] grid max-h-[calc(100dvh-2rem)] w-full max-w-lg translate-x-[-50%] overflow-y-auto translate-y-[-50%] gap-4 border bg-background p-6 shadow-lg sm:rounded-lg md:w-full",
-                local.class,
-              )}
-              {...rest}
-            >
-              {local.children}
-              <Show when={local.showClose !== false}>
-                <DialogCloseButton />
-              </Show>
-            </DialogPrimitive.Content>
-          </div>
+          {/* P1-17: no full-window box around the panel (it centres itself):
+              such a box, not one of the presence's parts, kept taking the
+              clicks through the exit, after the scrim and panel let go. */}
+          <DialogPrimitive.Content
+            data-motion="dialog"
+            ref={withRef(refs.panel, local.ref)}
+            class={cn(
+              "fixed left-[50%] top-[50%] z-[1500] grid max-h-[calc(100dvh-2rem)] w-full max-w-lg translate-x-[-50%] overflow-y-auto translate-y-[-50%] gap-4 border bg-background p-6 shadow-lg sm:rounded-lg md:w-full",
+              local.class,
+            )}
+            {...rest}
+          >
+            {local.children}
+            <Show when={local.showClose !== false}>
+              <DialogCloseButton />
+            </Show>
+          </DialogPrimitive.Content>
         </>
       )}
     </DialogPresence>

@@ -217,5 +217,362 @@
     "hint": "例如 10M、10M:2M 或 off",
     "apply": "应用",
     "applied": "带宽限制已更新"
+  },
+  "ops": {
+    "subtitle": "每次操作占一行；文件在行里展开。",
+    "live": "实时 · 每 2 秒刷新",
+    "idle": "每 15 秒刷新",
+    "kind": {
+      "upload": {
+        "label": "上传",
+        "verb": "上传中"
+      },
+      "copy": {
+        "label": "复制",
+        "verb": "复制中"
+      },
+      "move": {
+        "label": "移动",
+        "verb": "移动中"
+      },
+      "offline": {
+        "label": "离线下载",
+        "verb": "下载中"
+      },
+      "decompress": {
+        "label": "解压",
+        "verb": "解压中"
+      },
+      "sync": {
+        "label": "同步",
+        "verb": "同步中"
+      },
+      "other": {
+        "label": "任务",
+        "verb": "进行中"
+      }
+    },
+    "kind_text": {
+      "browser_folder": "浏览器上传文件夹",
+      "browser": "浏览器上传",
+      "server_many": "经服务器批量上传",
+      "server": "经服务器上传",
+      "copy_folder": "复制文件夹",
+      "copy_folder_cross": "跨存储复制文件夹",
+      "copy_file": "复制单个文件",
+      "move_folder": "移动文件夹",
+      "move_folder_cross": "跨存储移动文件夹",
+      "move_file": "移动单个文件",
+      "offline_transfer": "离线下载 · 转存",
+      "offline": "离线下载",
+      "decompress": "解压到网盘",
+      "sync": "同步作业 · {{mode}}",
+      "other": "任务"
+    },
+    "sync_mode": {
+      "sync": "镜像",
+      "copy": "复制",
+      "bisync": "双向",
+      "check": "校验"
+    },
+    "state": {
+      "done": "完成",
+      "running": "进行中",
+      "failed": "失败",
+      "queued": "排队",
+      "canceled": "已取消",
+      "stalled": "停滞"
+    },
+    "seg": {
+      "label": "共 {{total}} 个：{{parts}}",
+      "done": "{{n}} 完成",
+      "running": "{{n}} 进行中",
+      "failed": "{{n}} 失败",
+      "canceled": "{{n}} 已取消",
+      "queued": "{{n}} 排队"
+    },
+    "list_sep": "，",
+    "count": {
+      "files": "{{done}} / {{total}} 个文件",
+      "single": "单个文件",
+      "checked": "已比对 {{done}} / {{total}} 个",
+      "n_files": "{{n}} 个文件"
+    },
+    "title": {
+      "time_batch": "{{dir}} · {{n}} 个文件"
+    },
+    "stats": {
+      "measuring": "测速中",
+      "speed": "{{size}}/s",
+      "left": "剩余 {{eta}}",
+      "total": "共 {{size}}",
+      "sent": "已传 {{done}} / {{total}}",
+      "took": "用时 {{d}}",
+      "ended_rel": "{{ago}}结束",
+      "ended_abs": "{{ago}} 结束",
+      "waiting_slot": "等待空位"
+    },
+    "dur": {
+      "h": "{{h}} 小时 {{m}} 分",
+      "m": "{{m}} 分 {{s}} 秒",
+      "s": "{{s}} 秒"
+    },
+    "ago": {
+      "now": "刚刚",
+      "min": "{{n}} 分钟前",
+      "hour": "{{n}} 小时前",
+      "date": "{{month}} 月 {{day}} 日 {{time}}"
+    },
+    "primary": {
+      "retry_failed": "重试 {{n}} 个失败",
+      "retry_stalled": "重新开始卡住的文件",
+      "retry_stalled_short": "重试卡住的文件",
+      "correct": "去校正"
+    },
+    "grouping_note": "10 秒内传到同一目录，已合并显示",
+    "row": {
+      "details": "详情",
+      "collapse": "收起",
+      "expand_sync": "展开详情",
+      "expand_files": "展开 {{n}} 个文件",
+      "more": "{{name}} 的更多操作",
+      "view_details": "查看详情",
+      "open_target": "打开目标文件夹",
+      "open_source": "打开来源文件夹",
+      "retry_failed_files": "重试 {{n}} 个失败的文件",
+      "cancel_rest": "取消剩下的 {{n}} 个",
+      "remove": "从列表中清除",
+      "stuck": " 停在 {{pct}}，已 {{d}}没有任何进展",
+      "aria": "{{kind}}：{{name}}",
+      "stop_sync": "停止同步作业"
+    },
+    "media": {
+      "open": "打开"
+    },
+    "sync": {
+      "packed": "小文件打包",
+      "packed_rest": "个 → {{packs}} 个包",
+      "rapid": "秒传",
+      "real": "实传",
+      "match": "已一致",
+      "errors_unit": "个错误",
+      "in_flight_label": "正在传的文件",
+      "in_flight": "正在传 · {{n}} 个",
+      "none_in_flight": "没有正在传的文件",
+      "counts_label": "这次同步的计数",
+      "this_run": "这次同步",
+      "rapid_full": "秒传（目标已有，免传）",
+      "n_size": "{{n}} 个 · {{size}}",
+      "uploaded": "实际上传",
+      "matched": "两边已一致",
+      "n": "{{n}} 个",
+      "pack_value": "{{n}} 个 → {{packs}} 包",
+      "pack_bytes": "打包前后",
+      "checked": "已比对",
+      "errors": "错误",
+      "errors_title": "错误 · {{n}} 个（作业跑完后可整体重跑；单个文件不在这里重试）"
+    },
+    "chip": {
+      "stalled": "已 {{d}}无进展",
+      "adding_media": "正在加入媒体库",
+      "failed": "{{n}} 个失败 · 待处理",
+      "media_correct": "媒体待校正",
+      "queued": "排队中",
+      "canceled_partial": "已取消 · 部分完成",
+      "canceled": "已取消",
+      "done": "已完成"
+    },
+    "route": {
+      "from": "从",
+      "to": "到",
+      "local": "本机 · {{path}}",
+      "magnet": "磁力链接"
+    },
+    "files": {
+      "filter_label": "按状态筛选文件",
+      "all": "全部",
+      "cancel_rest": "取消剩下 {{n}} 个",
+      "clear_done": "清除 {{n}} 条已完成",
+      "hint": "失败的排在最前 · 操作立即显示，{{s}} 秒内可撤销",
+      "empty": "这一组里没有文件记录（可能已从列表清除）",
+      "show_rest": "显示其余 {{n}} 个",
+      "progress_of": "{{name}} 的进度",
+      "no_progress": "没有进展",
+      "failed": "失败",
+      "queued": "排队 · {{size}}",
+      "canceled": "已取消",
+      "retry": "重试",
+      "retry_label": "重试 {{name}}",
+      "cancel": "取消",
+      "cancel_label": "取消 {{name}}"
+    },
+    "detail": {
+      "route": "从哪里到哪里",
+      "source_this": "来源 · 这台电脑",
+      "source_uploader": "来源 · 上传者的电脑（经服务器中转）",
+      "source_link": "来源 · 下载链接",
+      "source": "来源",
+      "target": "目标",
+      "open": "打开",
+      "stuck": "卡住了",
+      "stuck_text": " 停在 {{pct}}，已 {{d}}没有进展。",
+      "stuck_hint": "超过 60 秒数字不动就算停滞；常见原因是目标网盘限速或连接断了。",
+      "restart_file": "重新开始这个文件",
+      "reasons": "失败原因 · {{n}} 个文件",
+      "unknown_reason": "未知原因",
+      "and_more": " 等 {{n}} 个",
+      "name_sep": "、",
+      "retry_these": "重试这 {{n}} 个",
+      "sync_errors": "错误 · {{n}} 个",
+      "sync_no_retry": "同步作业没有逐个文件的重试；作业跑完后可整体重跑。",
+      "media": "媒体库",
+      "correct": "去校正",
+      "open_item": "打开条目",
+      "settings": "作业设置",
+      "id": "编号",
+      "concurrency": "并发",
+      "concurrency_value": "{{t}} 路传输 · {{c}} 路比对",
+      "excluded": "排除",
+      "pack": "打包",
+      "pack_below": "小于 {{size}} 的文件攒包上传",
+      "pack_small": "小文件攒包上传",
+      "time": "时间",
+      "started": "开始",
+      "not_started": "还没开始",
+      "ended": "结束",
+      "eta": "预计",
+      "eta_value": "还要 {{d}}",
+      "retry_failed": "重试 {{n}} 个失败",
+      "cancel_rest": "取消剩下 {{n}} 个",
+      "close": "关闭详情",
+      "at": "{{clock}}（{{ago}}）"
+    },
+    "overview": {
+      "active": "进行中",
+      "unit_tasks": "个任务",
+      "running_files": "{{n}} 个文件正在传",
+      "speed": "总速度",
+      "measuring": "测速中",
+      "eta": "全部传完约需 {{d}}",
+      "idle": "没有在传的",
+      "failed": "失败文件",
+      "unit_n": "个",
+      "in_tasks": "在 {{n}} 个任务里",
+      "none_failed": "没有失败",
+      "queued": "排队",
+      "unit_files": "个文件",
+      "stalled": "停滞",
+      "stalled_sub": "超过 60 秒没进展",
+      "moving": "都在动",
+      "only": "只看这些",
+      "filtered": "已筛选"
+    },
+    "toolbar": {
+      "search_label": "搜索任务或文件",
+      "placeholder": "搜索任务、路径、文件",
+      "clear": "清空搜索",
+      "kind_label": "按类型筛选",
+      "all": "全部",
+      "all_kinds": "全部类型",
+      "sort": "排序：",
+      "sort_by": "排序方式",
+      "dir_label": "顺序：{{dir}}，点按反过来",
+      "pause": "暂停自动重排",
+      "pause_short": "暂停重排",
+      "resume": "回到实时"
+    },
+    "sort": {
+      "status": {
+        "label": "状态优先",
+        "asc": "进行中在前",
+        "desc": "已结束在前",
+        "short_asc": "进行中在前",
+        "short_desc": "已结束在前"
+      },
+      "started": {
+        "label": "最近开始",
+        "asc": "最早开始在前",
+        "desc": "最新开始在前",
+        "short_asc": "最早在前",
+        "short_desc": "最新在前"
+      },
+      "progress": {
+        "label": "完成进度",
+        "asc": "进度低的在前",
+        "desc": "进度高的在前",
+        "short_asc": "低的在前",
+        "short_desc": "高的在前"
+      },
+      "size": {
+        "label": "总大小",
+        "asc": "小的在前",
+        "desc": "大的在前",
+        "short_asc": "小的在前",
+        "short_desc": "大的在前"
+      },
+      "name": {
+        "label": "任务名称",
+        "asc": "名称 A→Z",
+        "desc": "名称 Z→A",
+        "short_asc": "A→Z",
+        "short_desc": "Z→A"
+      }
+    },
+    "focus": {
+      "failed": "只看有失败文件的任务",
+      "stalled": "只看停滞的任务",
+      "count": " · {{n}} 个",
+      "show_all": "显示全部"
+    },
+    "pin": {
+      "expanded": "你展开了「{{name}}」{{more}}，列表先不自动重排，免得它跑开；收起后恢复",
+      "more": " 等 {{n}} 个",
+      "a_task": "一个任务",
+      "manual": "已暂停自动重排：任务停在原位，数字照常更新",
+      "moved": " · 按「{{label}}」有 {{n}} 个任务该换位置",
+      "apply": "按最新顺序排一次"
+    },
+    "only_history": "进行中无匹配，已展开下方历史结果",
+    "empty": "没有进行中的任务",
+    "no_match": "没有符合条件的任务",
+    "clear_filters": "清除筛选",
+    "history": {
+      "label": "已结束的任务",
+      "title": "已结束",
+      "summary": "{{n}} 个任务 · {{size}}",
+      "hint": " · 结束超过 10 分钟的收在这里",
+      "tooltip": "结束超过 10 分钟的任务收在这里",
+      "clear_all": "全部清除",
+      "clear_n": "清除 {{n}} 个",
+      "clear_label": "清除 {{n}} 个已结束任务的记录",
+      "clear_label_sync": "（同步作业不在此清除）"
+    },
+    "toast": {
+      "undo": "撤销",
+      "retried_stalled_one": "已重新开始卡住的文件",
+      "retried_stalled": "已重新开始 {{n}} 个卡住的文件",
+      "retried": "已把 {{n}} 个失败的文件放回队列",
+      "retried_desc": "「{{name}}」里立即显示为排队；{{s}} 秒后开始重新{{verb}}。点撤销则保持原样。",
+      "canceled": "已取消 {{n}} 个未完成的文件",
+      "canceled_desc": "{{s}} 秒后通知服务器停下；已完成的文件留在目标里。点撤销可恢复。",
+      "cleared": "已清除 {{n}} 条已完成的记录",
+      "cleared_desc": "只删列表里的记录，文件不动；{{s}} 秒后生效，点撤销可放回。",
+      "removed": "已从列表清除「{{name}}」",
+      "removed_desc": "只删记录，文件不动；{{s}} 秒后生效，点撤销可放回。",
+      "history_cleared": "已清除 {{n}} 个已结束的任务",
+      "history_sync_kept": "同步作业的记录（{{n}} 个）由同步页管理，留在这里。",
+      "not_stopped": "{{n}} 个卡住的任务没能及时停下，未重新开始；停下后可再重试。"
+    },
+    "redo": {
+      "upload": "上传",
+      "copy": "复制",
+      "move": "移动",
+      "offline": "转存",
+      "decompress": "上传",
+      "other": "处理"
+    },
+    "task_center": {
+      "view": "在传输页查看"
+    }
   }
 }

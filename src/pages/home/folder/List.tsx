@@ -55,29 +55,32 @@ export const ListTitle = (props: {
   )
   const [reverse, setReverse] = createSignal(props.initialReverse ?? false)
 
+  // The header shows the folder's remembered sort (the folder applies it to
+  // the listing, see ./saved-sort); none remembered, no column is marked.
   createEffect(() => {
-    if (props.initialOrder !== undefined) {
-      setOrderBy(props.initialOrder)
-      setReverse(props.initialReverse ?? false)
-    }
+    const order = props.initialOrder
+    const rev = props.initialReverse ?? false
+    batch(() => {
+      setOrderBy(order)
+      setReverse(rev)
+    })
   })
 
-  createEffect(() => {
-    if (orderBy()) {
-      saveSortState(pathname(), { orderBy: orderBy()!, reverse: reverse() })
-      props.sortCallback(orderBy()!, reverse())
-    }
-  })
+  // Saved when the user sorts, for the folder shown then. An effect that
+  // followed the path saved the last folder's sort under the next one as
+  // soon as the address changed (P1-11).
+  const sortBy = (order: OrderBy, rev: boolean) => {
+    batch(() => {
+      setOrderBy(order)
+      setReverse(rev)
+    })
+    saveSortState(pathname(), { orderBy: order, reverse: rev })
+    props.sortCallback(order, rev)
+  }
 
   const onSort = (col: Col) => {
-    if (col.name === orderBy()) {
-      setReverse(!reverse())
-    } else {
-      batch(() => {
-        setOrderBy(col.name as OrderBy)
-        setReverse(false)
-      })
-    }
+    if (col.name === orderBy()) sortBy(col.name as OrderBy, !reverse())
+    else sortBy(col.name as OrderBy, false)
   }
   const itemProps = (col: Col) => ({
     class: cn(
@@ -120,75 +123,82 @@ export const ListTitle = (props: {
     </div>
   )
 
-  if (props.compact) {
-    return (
-      <div class="flex flex-row items-center w-full px-2 py-1 gap-x-2 title title-compact">
-        <Show when={!props.disableCheckbox && checkboxOpen()}>
-          <ItemCheckbox
-            checked={allChecked()}
-            indeterminate={isIndeterminate()}
-            onChange={(on) => {
-              selectAll(on)
-            }}
-          />
-        </Show>
-        <Show when={selectedMsg()}>
-          <p class="text-xs text-muted-foreground">{selectedMsg()}</p>
-        </Show>
-        <div class="flex-1" />
-        <SortChip col={cols[0]} />
-        <SortChip col={cols[1]} />
-        <SortChip col={cols[2]} />
-      </div>
-    )
-  }
-
-  return (
-    <div class="flex flex-row items-center w-full p-2 title">
-      <div class={cn("flex items-center gap-x-1", cols[0].w)}>
-        <Show when={!props.disableCheckbox && checkboxOpen()}>
-          <ItemCheckbox
-            checked={allChecked()}
-            indeterminate={isIndeterminate()}
-            onChange={(on) => {
-              selectAll(on)
-            }}
-          />
-        </Show>
-        {selectedMsg() ? (
-          <p {...itemProps(cols[0])}>{selectedMsg()}</p>
-        ) : (
-          <>
-            <p {...itemProps(cols[0])}>{t(`home.obj.${cols[0].name}`)}</p>
-            <SortArrow col={cols[0]} />
-          </>
-        )}
-      </div>
-      <div
-        class={cn(
-          "flex cursor-pointer items-center justify-end gap-x-1",
-          cols[1].w,
-        )}
-        onClick={() => onSort(cols[1])}
-      >
-        <p class="text-sm font-bold text-muted-foreground">
-          {t(`home.obj.${cols[1].name}`)}
-        </p>
-        <SortArrow col={cols[1]} />
-      </div>
-      <div
-        class={cn(
-          "hidden cursor-pointer items-center justify-end gap-x-1 md:flex",
-          cols[2].w,
-        )}
-        onClick={() => onSort(cols[2])}
-      >
-        <p class="text-sm font-bold text-muted-foreground">
-          {t(`home.obj.${cols[2].name}`)}
-        </p>
-        <SortArrow col={cols[2]} />
-      </div>
+  const compactTitle = () => (
+    <div class="flex flex-row items-center w-full px-2 py-1 gap-x-2 title title-compact">
+      <Show when={!props.disableCheckbox && checkboxOpen()}>
+        <ItemCheckbox
+          checked={allChecked()}
+          indeterminate={isIndeterminate()}
+          onChange={(on) => {
+            selectAll(on)
+          }}
+        />
+      </Show>
+      <Show when={selectedMsg()}>
+        <p class="text-xs text-muted-foreground">{selectedMsg()}</p>
+      </Show>
+      <div class="flex-1" />
+      <SortChip col={cols[0]} />
+      <SortChip col={cols[1]} />
+      <SortChip col={cols[2]} />
     </div>
+  )
+
+  // `compact` follows the rows (media rows or not) of the folder shown; it
+  // was read once, and the header kept the first folder's layout (P1-11)
+  return (
+    <Show
+      when={props.compact}
+      fallback={
+        <div class="flex flex-row items-center w-full p-2 title">
+          <div class={cn("flex items-center gap-x-1", cols[0].w)}>
+            <Show when={!props.disableCheckbox && checkboxOpen()}>
+              <ItemCheckbox
+                checked={allChecked()}
+                indeterminate={isIndeterminate()}
+                onChange={(on) => {
+                  selectAll(on)
+                }}
+              />
+            </Show>
+            {selectedMsg() ? (
+              <p {...itemProps(cols[0])}>{selectedMsg()}</p>
+            ) : (
+              <>
+                <p {...itemProps(cols[0])}>{t(`home.obj.${cols[0].name}`)}</p>
+                <SortArrow col={cols[0]} />
+              </>
+            )}
+          </div>
+          <div
+            class={cn(
+              "flex cursor-pointer items-center justify-end gap-x-1",
+              cols[1].w,
+            )}
+            onClick={() => onSort(cols[1])}
+          >
+            <p class="text-sm font-bold text-muted-foreground">
+              {t(`home.obj.${cols[1].name}`)}
+            </p>
+            <SortArrow col={cols[1]} />
+          </div>
+          <div
+            class={cn(
+              "hidden cursor-pointer items-center justify-end gap-x-1 md:flex",
+              cols[2].w,
+            )}
+            onClick={() => onSort(cols[2])}
+          >
+            <p class="text-sm font-bold text-muted-foreground">
+              {t(`home.obj.${cols[2].name}`)}
+            </p>
+            <SortArrow col={cols[2]} />
+          </div>
+        </div>
+      }
+    >
+      {compactTitle()}
+    </Show>
   )
 }
 

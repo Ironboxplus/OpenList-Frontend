@@ -7,6 +7,8 @@ import {
   Show,
   Switch,
   Match,
+  batch,
+  onCleanup,
 } from "solid-js"
 import { useSearchParams } from "@solidjs/router"
 import {
@@ -56,6 +58,10 @@ import {
 import { MediaItemDetail } from "./MediaItemDetail"
 import { downloadsJustScanned } from "~/features/transfers/service"
 import { scansDownloads } from "~/features/media/scan-support"
+import { createMediaQuery } from "~/utils/media-query"
+
+/** Typing settles for this long before the list is asked again. */
+export const SEARCH_DEBOUNCE_MS = 300
 
 interface MediaBrowserProps {
   mediaType: MediaType
@@ -109,6 +115,9 @@ export const MediaBrowser = (props: MediaBrowserProps) => {
     return Number.isFinite(p) && p > 0 ? p : 1
   })()
   const [page, setPageRaw] = createSignal(initialPage)
+  // what the box shows, and what the list was last asked for (P1-8: every
+  // keystroke asked the server and added a history entry)
+  const [keywordInput, setKeywordInput] = createSignal("")
   const [keyword, setKeyword] = createSignal("")
   const [selectedFolder, setSelectedFolder] = createSignal("")
   const [selectedScanPathId, setSelectedScanPathId] = createSignal<number>(0)
@@ -117,16 +126,36 @@ export const MediaBrowser = (props: MediaBrowserProps) => {
   // 页码跳转输入框中的值
   const [pageInput, setPageInput] = createSignal(String(initialPage))
 
-  // 包装 setPage：同步到 URL
-  const setPage = (p: number) => {
+  // 包装 setPage：同步到 URL。页码没变就不碰 URL（否则每次筛选都多一条历史）；
+  // 搜索、筛选带来的回到第一页用 replace，不压历史栈
+  const setPage = (p: number, opts?: { replace?: boolean }) => {
     setPageRaw(p)
     setPageInput(String(p))
+    const next = p === 1 ? undefined : String(p)
+    if ((searchParams.page ?? undefined) === next) return
     // 写入 URL（page=1 时移除参数让 URL 更干净）
     setSearchParams(
-      { page: p === 1 ? undefined : String(p) },
-      { replace: false, scroll: false },
+      { page: next },
+      { replace: opts?.replace ?? false, scroll: false },
     )
   }
+  let searchTimer: ReturnType<typeof setTimeout> | undefined
+  onCleanup(() => clearTimeout(searchTimer))
+  const onSearchInput = (value: string) => {
+    setKeywordInput(value)
+    clearTimeout(searchTimer)
+    searchTimer = setTimeout(
+      () =>
+        batch(() => {
+          setKeyword(value.trim())
+          setPage(1, { replace: true })
+        }),
+      SEARCH_DEBOUNCE_MS,
+    )
+  }
+  // the detail panel beside the list shows from 1100px; narrower, a click on
+  // a row has nothing to show it in and opens the item (P1-8)
+  const listDetail = createMediaQuery("(min-width: 1100px)")
 
   // 监听 URL 变化（浏览器前进/后退时同步内部 state）
   createEffect(() => {
@@ -230,16 +259,19 @@ export const MediaBrowser = (props: MediaBrowserProps) => {
     props.onItemsChange?.(items())
   })
 
-  // 批量拉取当前页条目的收藏状态
+  // 批量拉取当前页条目的收藏状态；翻页后晚到的上一页结果不再覆盖（P1-8）
+  let favoritesSeq = 0
   createEffect(() => {
     const list = items()
     const ids = list.map((item) => item.id)
+    const seq = ++favoritesSeq
     if (ids.length === 0) {
       setFavorites({})
       return
     }
     getMediaUserData(ids)
       .then((resp) => {
+        if (seq !== favoritesSeq) return
         if (resp.code !== 200 || !resp.data) return
         const map: Record<number, boolean> = {}
         resp.data.forEach((row) => {
@@ -471,11 +503,8 @@ export const MediaBrowser = (props: MediaBrowserProps) => {
             class="h-8 w-44 pl-8 text-xs"
             placeholder={t("media.browser.search_placeholder")}
             aria-label={t("media.browser.search_placeholder")}
-            value={keyword()}
-            onInput={(e) => {
-              setKeyword(e.currentTarget.value)
-              setPage(1)
-            }}
+            value={keywordInput()}
+            onInput={(e) => onSearchInput(e.currentTarget.value)}
           />
         </div>
 
@@ -585,8 +614,15 @@ export const MediaBrowser = (props: MediaBrowserProps) => {
                   <For each={items()}>
                     {(item) => (
                       <div
-                        onClick={() => setSelected(item)}
-                        onDblClick={() => props.onItemClick(item)}
+                        data-media-row
+                        onClick={() =>
+                          listDetail()
+                            ? setSelected(item)
+                            : props.onItemClick(item)
+                        }
+                        onDblClick={() => {
+                          if (listDetail()) props.onItemClick(item)
+                        }}
                         title={t("media.browser.list_item_tip")}
                         class={cn(
                           "flex cursor-pointer items-center gap-3 rounded-lg border px-4 py-2.5 transition-colors",

@@ -8,6 +8,7 @@
 //    every poll, so it rose to the top of a newest-first list);
 //  - a task that turns up succeeded without an end time is news only if it
 //    was seen unfinished (the age check was NaN and let it through).
+import { createEffect, createRoot, onCleanup } from "solid-js"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { TacheRaw, TacheType } from "../adapter"
 import type { SomeOp, SomeResult } from "../api"
@@ -380,6 +381,35 @@ describe("logging out", () => {
     await vi.advanceTimersByTimeAsync(COMMIT_MS * 2)
     expect(w.some).not.toHaveBeenCalled()
     await settle()
+    w.store.dispose()
+  })
+})
+
+describe("P1-4: watch() inside an effect", () => {
+  it("does not make the effect follow the store's own signals", async () => {
+    const w = world({ copy: { undone: [], done: [] } })
+    const stop = w.store.start()
+    await settle()
+    let runs = 0
+    const dispose = createRoot((d) => {
+      createEffect(() => {
+        runs++
+        const release = w.store.watch()
+        onCleanup(release)
+      })
+      return d
+    })
+    expect(runs).toBe(1)
+    // something starts running: the store's active count changes, and the
+    // interval it reads while scheduling with it
+    w.deps.fetchTache = ((type: TacheType, done: boolean) =>
+      ok(type === "copy" && !done ? [raw()] : [])) as any
+    await w.store.refresh()
+    await settle()
+    expect(w.store.activeCount()).toBe(1)
+    expect(runs).toBe(1)
+    dispose()
+    stop()
     w.store.dispose()
   })
 })

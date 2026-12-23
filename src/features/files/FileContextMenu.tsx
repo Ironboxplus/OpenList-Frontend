@@ -52,6 +52,7 @@ import {
   toggleLibrary,
 } from "../media/state"
 import { CopyLinkItems, DownloadItems } from "./BatchMenus"
+import { keepRowMenu } from "./menu-target"
 import { selectionMode } from "./selection-mode"
 import { phoneShell } from "../shell/topbar-slot"
 
@@ -186,12 +187,9 @@ export const FileContextMenu = (props: ParentProps) => {
         class="contents"
         // On a phone the long press selects; it must not open the menu too.
         disabled={phoneShell() || selectionMode()}
-        // Only the rows have a menu; elsewhere the browser's own is suppressed.
-        onContextMenu={(e: MouseEvent) => {
-          if (!(e.target as Element).closest(".viselect-item")) {
-            e.preventDefault()
-          }
-        }}
+        // Only the rows have a menu (each claims its right click, whatever its
+        // markup); elsewhere the browser's own is suppressed too.
+        onContextMenu={keepRowMenu}
       >
         {props.children}
       </ContextMenuTrigger>

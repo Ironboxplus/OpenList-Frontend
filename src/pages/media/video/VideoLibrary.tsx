@@ -70,7 +70,8 @@ import {
   type PlayerChoice,
 } from "./player-choice"
 import { videoKindLabel } from "./videoKind"
-import { base_path, ext, notify } from "~/utils"
+import { createLeaveHook, playbackExt } from "./playback"
+import { base_path, notify } from "~/utils"
 import { useT } from "~/hooks"
 import { OpenWithPlayer } from "~/components/OpenWithPlayer"
 import { MediaPlayButton } from "~/components/MediaPlayButton"
@@ -370,6 +371,7 @@ const ArtplayerView = (props: {
   // 卸载标记：onMount 中有多处 await，期间用户可能已离开，
   // 此时 onCleanup 已执行，之后创建的实例不会再被销毁。
   let disposed = false
+  const leave = createLeaveHook()
 
   // 播放文件的 VFS 路径：优先使用传入的 filePath，否则 folder_path + "/" + file_name
   const videoPath = () => props.filePath ?? mediaItemPath(props.item)
@@ -380,7 +382,7 @@ const ArtplayerView = (props: {
 
   onMount(async () => {
     if (!playerContainer) return
-    let fileExt = ext(props.item.file_name)
+    let fileExt = playbackExt(videoPath())
     directUrl = await getSignedProxyUrl(videoPath())
     if (disposed || !playerContainer) return
 
@@ -714,7 +716,7 @@ const ArtplayerView = (props: {
     })
     player.on("video:pause", () => persistProgress())
     player.on("video:ended", () => persistProgress(true))
-    onCleanup(() => persistProgress())
+    leave.set(() => persistProgress())
 
     // "仅音频"模式：原生 <video> 负责视频解码，mediabunny 只提供音轨。
     // 仅在直链模式下生效，转码模式已经是 HLS 流，不需要 mediabunny 音频补丁。
@@ -763,6 +765,8 @@ const ArtplayerView = (props: {
 
   onCleanup(() => {
     disposed = true
+    // 播放器还在时先存下进度（见 createLeaveHook）
+    leave.run()
     // 先销毁 HLS/FLV 播放器，再销毁 Artplayer
     // 避免 Artplayer destroy 时触发 video.src 变更导致多余的 load 事件
     if (hlsPlayer) {

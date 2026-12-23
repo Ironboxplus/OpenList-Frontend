@@ -13,6 +13,7 @@ import {
   TextFieldRoot,
 } from "~/components/ui/textfield"
 import { useT } from "~/hooks"
+import { endpointMissing } from "~/platform/api/classify"
 import { notify } from "~/utils/notify"
 import { getBwLimit, setBwLimit } from "./api"
 import { formatBytes } from "./format"
@@ -22,8 +23,11 @@ import { formatBytes } from "./format"
  * SetBwLimit): what it is now, read when it is shown, and a box to change it
  * at once. The transfers page has it in a popover, the transfer settings page
  * as a card.
+ *
+ * `onMissing`: the backend has no sync bandwidth (an older one); the caller
+ * drops the form instead of showing that answer as an error (P1-19).
  */
-export const SyncBandwidthForm = () => {
+export const SyncBandwidthForm = (props: { onMissing?: () => void }) => {
   const t = useT()
   const [current, setCurrent] = createSignal<number>()
   const [rate, setRate] = createSignal("")
@@ -33,7 +37,8 @@ export const SyncBandwidthForm = () => {
   onMount(async () => {
     try {
       const resp = await getBwLimit()
-      if (resp.code === 200) setCurrent(resp.data.bytes_per_second)
+      if (endpointMissing(resp)) props.onMissing?.()
+      else if (resp.code === 200) setCurrent(resp.data.bytes_per_second)
       else setError(resp.message)
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))

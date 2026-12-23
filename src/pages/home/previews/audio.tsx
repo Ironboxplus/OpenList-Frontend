@@ -1,11 +1,12 @@
 import "aplayer/dist/APlayer.min.css"
 import "./audio.css"
 import APlayer from "aplayer"
-import { onCleanup, onMount } from "solid-js"
+import { createSignal, onCleanup, onMount } from "solid-js"
 import { useLink, useRouter, useT, useTitle } from "~/hooks"
 import { getMainColor, getSetting, getSettingBool, objStore } from "~/store"
 import { ObjType, StoreObj } from "~/types"
 import { baseName, fsGet, asPreview } from "~/utils"
+import { bindMediaSession, showNowPlaying } from "./media-session"
 
 const Preview = () => {
   const t = useT()
@@ -16,6 +17,11 @@ const Preview = () => {
     audios = [objStore.obj]
   }
   let ap: any
+  // the track playing names the page (useTitle is a hook: it belongs here,
+  // not in the player's play handler, where it ran outside any owner, P1-10)
+  const [playing, setPlaying] = createSignal<string>()
+  useTitle(() => playing() ?? document.title)
+  let unbindSession = () => {}
   const objToAudio = (obj: StoreObj) => {
     let lrc = undefined
     const lrcObj = objStore.objs.find((o) => {
@@ -122,34 +128,23 @@ const Preview = () => {
       })
       ap.on("play", () => ap.notice("", 1))
     }
-    if ("mediaSession" in navigator) {
-      navigator.mediaSession.setActionHandler("seekto", (evt) =>
-        ap.seek(evt.seekTime),
-      )
-      if (ap.list.audios.length > 1) {
-        navigator.mediaSession.setActionHandler("previoustrack", () => {
-          ap.skipBack()
-        })
-        navigator.mediaSession.setActionHandler("nexttrack", () => {
-          ap.skipForward()
-        })
-      }
-      ap.on("play", () => {
-        const current = ap.list.audios[ap.list.index]
-        useTitle(current.name)
-        navigator.mediaSession.metadata = new MediaMetadata({
-          title: current.name,
-          artist: current.artist === "Unknown" ? undefined : current.artist,
-          artwork: [
-            {
-              src: current.cover,
-            },
-          ],
-        })
+    unbindSession = bindMediaSession({
+      seek: (t) => ap.seek(t),
+      previous: ap.list.audios.length > 1 ? () => ap.skipBack() : undefined,
+      next: ap.list.audios.length > 1 ? () => ap.skipForward() : undefined,
+    })
+    ap.on("play", () => {
+      const current = ap.list.audios[ap.list.index]
+      setPlaying(current.name)
+      showNowPlaying({
+        title: current.name,
+        artist: current.artist === "Unknown" ? undefined : current.artist,
+        cover: current.cover,
       })
-    }
+    })
   })
   onCleanup(() => {
+    unbindSession()
     ap?.destroy()
   })
   return <div class="w-full" id="audio-player" />

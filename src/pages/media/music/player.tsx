@@ -100,33 +100,41 @@ export const initAudio = () => {
       setPlayerState((s) => ({ ...s, duration: audioEl!.duration }))
     })
     audioEl.addEventListener("ended", () => {
-      playNext()
+      playNext(true)
     })
   }
   return audioEl
 }
 
-// 连续切歌时，只有最后一次请求允许写入 audio.src，避免慢响应覆盖新歌
+// 连续切歌时，只有最后一次请求允许写入 audio.src，避免慢响应覆盖新歌；
+// 关闭播放器也会让在途的切歌作废（P1-7）
 let trackRequestId = 0
 
 export const playTrack = async (item: MediaItem) => {
   const audio = initAudio()
   const reqId = ++trackRequestId
+  const current = () => reqId === trackRequestId
   // 每首歌都是独立文件记录，播放路径 = folder_path + "/" + file_name
   const folder = item.folder_path?.replace(/\/$/, "") ?? ""
   // 使用签名 + 已编码的代理地址（开启签名后裸 /p 路径会 401，文件名含 # ? 也会失效）
   const url = await getSignedProxyUrl(`${folder}/${item.file_name}`)
-  if (reqId !== trackRequestId) return
+  if (!current()) return
   audio.src = url
-  // 续播：读取上次进度，metadata 就绪后跳转
+  // 续播：读取上次进度，metadata 就绪后跳转。进度晚到时这首歌可能已经换掉
+  // （旧代码会把上一首的位置用到下一首上），也可能 metadata 早已就绪
   getMediaProgress(item.id)
     .then((resp) => {
+      if (!current()) return
       if (resp.code !== 200 || !resp.data || resp.data.played) return
       const seconds = resp.data.position_ticks / 10_000_000
       if (seconds <= 5) return
-      const seekOnce = () => {
+      if (audio.readyState >= HTMLMediaElement.HAVE_METADATA) {
         audio.currentTime = seconds
+        return
+      }
+      const seekOnce = () => {
         audio.removeEventListener("loadedmetadata", seekOnce)
+        if (current()) audio.currentTime = seconds
       }
       audio.addEventListener("loadedmetadata", seekOnce)
     })
@@ -136,7 +144,7 @@ export const playTrack = async (item: MediaItem) => {
   // play() 返回 Promise：自动播放被拦截时必须回滚 playing 状态，
   // 否则按钮显示「暂停」但实际没有声音。
   audio.play().catch(() => {
-    setPlayerState((s) => ({ ...s, playing: false }))
+    if (current()) setPlayerState((s) => ({ ...s, playing: false }))
   })
   setPlayerState((s) => ({ ...s, playing: true, externalLyrics: "" }))
   const baseName = item.file_name?.replace(/\.[^.]+$/, "") ?? ""
@@ -148,11 +156,11 @@ export const playTrack = async (item: MediaItem) => {
       return ""
     })
     .then((text) => {
-      if (reqId !== trackRequestId) return
+      if (!current()) return
       setPlayerState((s) => ({ ...s, externalLyrics: text ?? "" }))
     })
     .catch(() => {
-      if (reqId !== trackRequestId) return
+      if (!current()) return
       setPlayerState((s) => ({ ...s, externalLyrics: "" }))
     })
 }
@@ -168,6 +176,8 @@ export const playPlaylist = (items: MediaItem[], startIndex = 0) => {
 
 // 关闭底部播放器（清空播放列表并停止播放）
 export const closePlayer = () => {
+  // 还在取地址的那首歌不再开播
+  trackRequestId++
   const audio = initAudio()
   audio.pause()
   audio.removeAttribute("src")
@@ -196,16 +206,32 @@ export const togglePlay = () => {
   }
 }
 
-export const playNext = () => {
+/**
+ * The track after `current`, or undefined to stop. `ended` is a track that
+ * played to its end (not the Next button): only then does "one" repeat it.
+ * "none" plays the list once: after the last track it stops (it wrapped
+ * around and looped like "all", P1-7).
+ */
+export const nextIndex = (
+  length: number,
+  current: number,
+  loopMode: "none" | "all" | "one" | "shuffle",
+  ended: boolean,
+  random: () => number = Math.random,
+): number | undefined => {
+  if (length === 0) return undefined
+  if (loopMode === "shuffle") return Math.floor(random() * length)
+  if (loopMode === "one" && ended) return current
+  if (current + 1 < length) return current + 1
+  return loopMode === "none" ? undefined : 0
+}
+
+export const playNext = (ended = false) => {
   const { playlist, currentIndex, loopMode } = playerState()
-  if (playlist.length === 0) return
-  let next = currentIndex
-  if (loopMode === "shuffle") {
-    next = Math.floor(Math.random() * playlist.length)
-  } else if (loopMode === "one") {
-    next = currentIndex
-  } else {
-    next = (currentIndex + 1) % playlist.length
+  const next = nextIndex(playlist.length, currentIndex, loopMode, ended)
+  if (next === undefined) {
+    if (playlist.length > 0) setPlayerState((s) => ({ ...s, playing: false }))
+    return
   }
   setPlayerState((s) => ({ ...s, currentIndex: next }))
   playTrack(playlist[next])
@@ -652,7 +678,7 @@ const LyricsPage = () => {
                 />
               </button>
               <button
-                onClick={playNext}
+                onClick={() => playNext()}
                 style={lyricsCtrlBtn}
                 title={t("media.player.next")}
               >
@@ -1172,7 +1198,7 @@ export const MusicPlayer = () => {
                 />
               </button>
               <button
-                onClick={playNext}
+                onClick={() => playNext()}
                 style={ctrlBtnStyle}
                 title={t("media.player.next")}
               >

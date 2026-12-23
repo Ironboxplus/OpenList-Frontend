@@ -42,6 +42,33 @@
   --files-card-bg: #ffffff;
   --files-card-shadow:
     0 10px 15px -3px rgb(0 0 0 / 0.09), 0 4px 6px -4px rgb(0 0 0 / 0.1);
+
+  /*
+   * Status colours of the transfers bars. Not --success / --primary /
+   * --destructive as they are: on a bar those failed the colour-vision check
+   * (dataviz validate_palette.js). The same three hues re-stepped until done /
+   * running / failed separate for deuteranopia and protanopia too; failed
+   * also carries a hatch, so it never rests on colour alone.
+   */
+  --bar-done: #2fa760;
+  --bar-run: #1976d2;
+  --bar-fail: #c62828;
+  --bar-track: color-mix(in oklab, var(--foreground) 10%, transparent);
+  /*
+   * Identity of a transfer = where its data comes from, three families
+   * (validate_palette.js --pairs all: light CVD dE 13.8 / normal 16.9, dark
+   * 13.1 / 18.6). Six per-kind hues failed (copy vs move dE 5.8): the icon
+   * and the written kind tell copy / move / extract / sync apart.
+   */
+  --family-local: #6a4ce2; /* this computer -> storage: browser upload */
+  --family-storage: #10b0a0; /* storage -> storage: copy, move, extract, sync */
+  --family-web: #9d2a8f; /* internet -> storage: offline download */
+  --kind-upload: var(--family-local);
+  --kind-copy: var(--family-storage);
+  --kind-move: var(--family-storage);
+  --kind-decompress: var(--family-storage);
+  --kind-sync: var(--family-storage);
+  --kind-offline: var(--family-web);
 }
 
 .dark {
@@ -80,6 +107,14 @@
   --files-card-shadow:
     rgba(0, 0, 0, 0.1) 0px 0px 0px 1px, rgba(0, 0, 0, 0.2) 0px 5px 10px,
     rgba(0, 0, 0, 0.4) 0px 15px 40px;
+
+  --bar-done: #3fb871;
+  --bar-run: #4a8fe7;
+  --bar-fail: #d23f3f;
+  --bar-track: color-mix(in oklab, var(--foreground) 14%, transparent);
+  --family-local: #9887ef;
+  --family-storage: #20b2a0;
+  --family-web: #b03aa0;
 }
 
 /*
@@ -138,6 +173,10 @@ html.shell-phone body {
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);
+  --color-bar-done: var(--bar-done);
+  --color-bar-run: var(--bar-run);
+  --color-bar-fail: var(--bar-fail);
+  --color-bar-track: var(--bar-track);
   --radius-lg: var(--radius);
   --radius-md: calc(var(--radius) - 2px);
   --radius-sm: calc(var(--radius) - 4px);

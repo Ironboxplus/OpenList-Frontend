@@ -114,6 +114,48 @@ describe("toast", () => {
     expect(toasts()).toHaveLength(0)
   })
 
+  it("leaves the focus where the user takes it (P1-16)", () => {
+    const { getByTestId } = render(() => (
+      <>
+        <input data-testid="a" />
+        <input data-testid="b" />
+        <ToastRegion />
+      </>
+    ))
+    toast.show({ title: "Saved", action: { label: "Undo", onClick: () => {} } })
+    const a = getByTestId("a")
+    const b = getByTestId("b")
+    a.focus()
+    fireEvent.focusIn(list(), { relatedTarget: a })
+    // Tab or a click moves on to the next field: it keeps the focus
+    b.focus()
+    fireEvent.focusOut(list(), { relatedTarget: b })
+    expect(document.activeElement).toBe(b)
+  })
+
+  it("gives the focus back when it went nowhere", () => {
+    const { getByTestId } = render(() => (
+      <>
+        <input data-testid="a" />
+        <ToastRegion />
+      </>
+    ))
+    toast.show({ title: "Saved" })
+    const a = getByTestId("a")
+    a.focus()
+    fireEvent.focusIn(list(), { relatedTarget: a })
+    a.blur()
+    fireEvent.focusOut(list(), { relatedTarget: null })
+    expect(document.activeElement).toBe(a)
+  })
+
+  it("has 36px targets for its action and its close button", () => {
+    const { getByTestId } = render(() => <ToastRegion />)
+    toast.show({ title: "Saved", action: { label: "Undo", onClick: () => {} } })
+    expect(getByTestId("toast-action").className).toMatch(/h-9/)
+    expect(getByTestId("toast-close").className).toMatch(/size-9/)
+  })
+
   it("holds the timers while the page is hidden", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] })
     let hidden = true

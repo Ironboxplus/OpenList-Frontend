@@ -60,6 +60,9 @@ export const CommandPaletteView = (props: CommandPaletteViewProps) => {
     )
   })
 
+  /** The entry chosen, to run once the palette has closed. */
+  let chosen: PaletteItem | undefined
+
   // A new query starts at the top; reopening starts clean.
   createEffect(on(query, () => setActive(0)))
   createEffect(
@@ -67,6 +70,10 @@ export const CommandPaletteView = (props: CommandPaletteViewProps) => {
       () => props.open,
       (open) => {
         if (open) {
+          // opened again before it was gone: what was chosen still runs
+          const item = chosen
+          chosen = undefined
+          if (item) queueMicrotask(() => props.onRun(item))
           setQuery("")
           setActive(0)
         }
@@ -80,11 +87,23 @@ export const CommandPaletteView = (props: CommandPaletteViewProps) => {
     el?.scrollIntoView?.({ block: "nearest" })
   })
 
+  // P1-17: the chosen entry runs once the palette is gone (its focus scope
+  // unmounted after the exit), as menus do (ui/menu-after-close.ts): run while
+  // the palette was still mounted, an entry opening a dialog or moving focus
+  // met the palette's own layer and close-focus handling on the way out.
   const run = (index: number) => {
     const row = rows()[index]
     if (!row) return
+    chosen = row.item
     props.onOpenChange(false)
-    props.onRun(row.item)
+  }
+  const onCloseAutoFocus = (e: Event) => {
+    const item = chosen
+    chosen = undefined
+    if (!item) return
+    e.preventDefault()
+    // after the focus scope has left Kobalte's stack
+    queueMicrotask(() => props.onRun(item))
   }
 
   const onKeyDown = (e: KeyboardEvent) => {
@@ -144,6 +163,7 @@ export const CommandPaletteView = (props: CommandPaletteViewProps) => {
             />
             <Dialog.Content
               ref={refs.panel}
+              onCloseAutoFocus={onCloseAutoFocus}
               data-motion={props.phone ? "sheet" : "dialog"}
               data-palette={props.phone ? "sheet" : "dialog"}
               class={cn(
