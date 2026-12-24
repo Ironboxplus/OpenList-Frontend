@@ -2,47 +2,61 @@ import { render } from "@solidjs/testing-library"
 import { batch, createSignal } from "solid-js"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
-const { registerJassubHost, post, subtitleGate } = vi.hoisted(() => ({
-  registerJassubHost: vi.fn(async () => {}),
+const mocks = vi.hoisted(() => {
   // a test sets this to hold the subtitle list back (see "late subtitle list")
-  subtitleGate: {
+  const subtitleGate = {
     hold: undefined as undefined | (() => Promise<any> | undefined),
-  },
-  post: vi.fn(async (url: string) => {
-    if (url !== "/fs/video_subtitle") return { code: 200, data: [] }
-    const held = subtitleGate.hold?.()
-    if (held) return held
-    return {
-      code: 200,
-      data: [
-        {
-          language: "chi",
-          title: "[内置字幕]简体",
-          url: "https://h/p/s0",
-          type: "ass",
-          embedded_title: "简体",
-          embedded_order: 0,
-        },
-        {
-          language: "",
-          title: "m.srt",
-          url: "https://h/p/s1",
-          type: "srt",
-        },
-        {
-          language: "",
-          title: "m.sup",
-          url: "https://h/p/s2",
-          type: "sup",
-        },
-      ],
-    }
-  }),
+  }
+  // /fs/video_play by path: transcoded tiers make a <source> ladder (115)
+  const playSources: Record<string, unknown[]> = {}
+  return {
+    registerJassubHost: vi.fn(async () => {}),
+    subtitleGate,
+    playSources,
+    post: vi.fn(async (url: string, body?: { path?: string }) => {
+      if (url === "/fs/video_play")
+        return { code: 200, data: playSources[body?.path ?? ""] ?? [] }
+      if (url !== "/fs/video_subtitle") return { code: 200, data: [] }
+      const held = subtitleGate.hold?.()
+      if (held) return held
+      return {
+        code: 200,
+        data: [
+          {
+            language: "chi",
+            title: "[内置字幕]简体",
+            url: "https://h/p/s0",
+            type: "ass",
+            embedded_title: "简体",
+            embedded_order: 0,
+          },
+          {
+            language: "",
+            title: "m.srt",
+            url: "https://h/p/s1",
+            type: "srt",
+          },
+          {
+            language: "",
+            title: "m.sup",
+            url: "https://h/p/s2",
+            type: "sup",
+          },
+        ],
+      }
+    }),
+  }
+})
+const { registerJassubHost, post, subtitleGate, playSources } = mocks
+vi.mock("../movi-jassub", () => ({
+  registerJassubHost: mocks.registerJassubHost,
 }))
-vi.mock("../movi-jassub", () => ({ registerJassubHost }))
 vi.mock("movi-player", () => ({}))
 vi.mock("~/hooks", () => ({
-  useFetch: (fn: () => any) => [() => false, () => fn()],
+  useFetch: (fn: (...a: any[]) => any) => [
+    () => false,
+    (...a: any[]) => fn(...a),
+  ],
 }))
 vi.mock("~/store", () => ({
   password: () => "",
@@ -50,7 +64,7 @@ vi.mock("~/store", () => ({
 }))
 vi.mock("~/utils", () => ({
   asPreview: (u: string) => u,
-  r: { post },
+  r: { post: mocks.post },
 }))
 
 import { MoviCore } from "../movi_core"
@@ -63,6 +77,7 @@ describe("MoviCore", () => {
   afterEach(() => {
     document.body.innerHTML = ""
     subtitleGate.hold = undefined
+    for (const k of Object.keys(playSources)) delete playSources[k]
     vi.unstubAllGlobals()
   })
 
@@ -352,6 +367,151 @@ describe("MoviCore", () => {
       )
       expect(srcs).not.toContain("https://h/p/stale")
       expect(srcs.length).toBe(3)
+    })
+  })
+
+  // The next episode on the same element, between a <source> ladder (115's
+  // transcoded tiers) and a plain src. movi reloads from the children on a
+  // microtask after its MutationObserver (MoviElement._watchSourceChildren)
+  // and records the outgoing position under the resumekey it holds then; a
+  // `src` removed while no <source> child is there clears it to nothing.
+  describe("switching between a <source> ladder and a plain src", () => {
+    const A = "/tv/[Xspitfire911] Show - 01.mkv"
+    const B = "/tv/[Xspitfire911] Show - 02 第二集.mkv"
+    const ladder = (name: string) => [
+      { resolution: "1080P", definition: 4, url: `https://h/${name}/1.m3u8` },
+      { resolution: "720P", definition: 3, url: `https://h/${name}/2.m3u8` },
+    ]
+
+    const mountOn = async (path: string, url: string) => {
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async () => ({ arrayBuffer: async () => new ArrayBuffer(0) })),
+      )
+      subtitleGate.hold = () => Promise.resolve({ code: 200, data: [] })
+      const [video, setVideo] = createSignal({ path, url })
+      const r = render(() => (
+        <MoviCore
+          path={video().path}
+          rawUrl={video().url}
+          provider="115 Open"
+        />
+      ))
+      await settle()
+      const el = r.container.querySelector("movi-player") as HTMLElement
+      // the key movi's reload reads: a microtask after the observer's
+      const reloads: (string | null)[] = []
+      new MutationObserver(() => {
+        queueMicrotask(() => reloads.push(el.getAttribute("resumekey")))
+      }).observe(el, { childList: true })
+      // each write of src, with what the element held at that moment
+      const writes: { op: string; sources: number; key: string | null }[] = []
+      const note = (op: string) => {
+        writes.push({
+          op,
+          sources: el.querySelectorAll("source").length,
+          key: el.getAttribute("resumekey"),
+        })
+      }
+      vi.spyOn(el, "setAttribute").mockImplementation((n, v) => {
+        if (n === "src") note("set")
+        Element.prototype.setAttribute.call(el, n, v)
+      })
+      vi.spyOn(el, "removeAttribute").mockImplementation((n) => {
+        if (n === "src") note("remove")
+        Element.prototype.removeAttribute.call(el, n)
+      })
+      const switchTo = async (path: string, url: string) => {
+        setVideo({ path, url })
+        await settle()
+      }
+      return { el, reloads, writes, switchTo, setVideo, unmount: r.unmount }
+    }
+
+    it("ladder to plain src: the ladder and the key leave before src is written", async () => {
+      playSources[A] = ladder("a")
+      const { el, writes, switchTo } = await mountOn(A, "http://x/a.mkv")
+      // the first video on a new element has its key at once
+      expect(el.getAttribute("resumekey")).toBe(A)
+      expect(el.querySelectorAll("source").length).toBe(3)
+      expect(el.hasAttribute("src")).toBe(false)
+      await switchTo(B, "http://x/b.mkv")
+      expect(writes).toEqual([{ op: "set", sources: 0, key: null }])
+      expect(el.getAttribute("src")).toBe("http://x/b.mkv")
+      expect(el.querySelector("source")).toBeNull()
+      expect(el.hasAttribute("resumekey")).toBe(false)
+    })
+
+    it("plain src to ladder: src is removed only once the ladder is in", async () => {
+      playSources[B] = ladder("b")
+      const { el, reloads, writes, switchTo } = await mountOn(
+        A,
+        "http://x/a.mkv",
+      )
+      expect(el.getAttribute("src")).toBe("http://x/a.mkv")
+      await switchTo(B, "http://x/b.mkv")
+      expect(writes).toEqual([{ op: "remove", sources: 3, key: null }])
+      expect(el.hasAttribute("src")).toBe(false)
+      expect(reloads).toEqual([null])
+      expect(el.getAttribute("resumekey")).toBe(B)
+    })
+
+    it("ladder to another ladder: no key during the swap, B's once movi has reloaded", async () => {
+      playSources[A] = ladder("a")
+      playSources[B] = ladder("b")
+      const { el, reloads, switchTo } = await mountOn(A, "http://x/a.mkv")
+      expect(el.getAttribute("resumekey")).toBe(A)
+      await switchTo(B, "http://x/b.mkv")
+      // A's time and paused state are not filed under B (takeDiscardState)
+      expect(reloads).toEqual([null])
+      expect(el.getAttribute("resumekey")).toBe(B)
+      expect(
+        Array.from(el.querySelectorAll("source")).map((s) =>
+          s.getAttribute("src"),
+        ),
+      ).toEqual(["http://x/b.mkv", "https://h/b/1.m3u8", "https://h/b/2.m3u8"])
+    })
+
+    it("the same video under renewed links keeps its key through the swap", async () => {
+      playSources[A] = ladder("a")
+      const { el, reloads, switchTo } = await mountOn(A, "http://x/a.mkv")
+      playSources[A] = ladder("a2")
+      await switchTo(A, "http://x/a2.mkv")
+      // position and paused state carry over (resumekey)
+      expect(reloads).toEqual([A])
+      expect(el.getAttribute("resumekey")).toBe(A)
+      expect(el.querySelector("source")?.getAttribute("src")).toBe(
+        "http://x/a2.mkv",
+      )
+    })
+
+    it("the key of a video the mount no longer has is not written", async () => {
+      playSources[A] = ladder("a")
+      playSources[B] = ladder("b")
+      const { el, setVideo, unmount } = await mountOn(A, "http://x/a.mkv")
+      // hold the timers back: the mount goes before they fire
+      const timers: (() => void)[] = []
+      const hold = (fn: () => void) => {
+        timers.push(fn)
+        return 0
+      }
+      const real = globalThis.setTimeout
+      vi.stubGlobal("setTimeout", hold)
+      try {
+        setVideo({ path: B, url: "http://x/b.mkv" })
+        for (let i = 0; i < 50; i++) await Promise.resolve()
+      } finally {
+        vi.stubGlobal("setTimeout", real)
+      }
+      // B is declared, its key still to come
+      expect(el.querySelector("source")?.getAttribute("src")).toBe(
+        "http://x/b.mkv",
+      )
+      expect(el.hasAttribute("resumekey")).toBe(false)
+      expect(timers.length).toBeGreaterThan(0)
+      unmount()
+      timers.forEach((fn) => fn())
+      expect(el.hasAttribute("resumekey")).toBe(false)
     })
   })
 })

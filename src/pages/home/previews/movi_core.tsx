@@ -142,34 +142,72 @@ export const MoviCore = (props: MoviCoreProps) => {
     return el
   }
 
+  // The `resumekey` of a video just declared on an element that was playing
+  // another one: written once movi has reloaded from the new children (see
+  // declare). Dropped when a newer video is declared or the mount goes.
+  let keyTimer: ReturnType<typeof setTimeout> | undefined
+  const dropPendingKey = () => {
+    if (keyTimer !== undefined) clearTimeout(keyTimer)
+    keyTimer = undefined
+  }
+
   /**
    * Declares a video on the element. The old video's subtitle tracks leave
    * first (P2: the new one must not inherit them); more than one source is a
    * `<source>` ladder, which movi presents and switches itself; one source is
    * a plain `src`, as it has always been.
+   *
+   * `resumekey` is the video's identity across a reload of the `<source>`
+   * children: movi reloads on a microtask after the children change and files
+   * the outgoing position, paused or playing, under the key the element holds
+   * THEN (MoviElement._reloadFromSourceChildren); the new load takes it back
+   * when the key is still the same (takeDiscardState). So the key may only be
+   * the new video's while the outgoing media IS that video (renewed links of
+   * the same path). Another video gets no key during the swap, and its own
+   * once the reload has run: written before, episode B opened at episode A's
+   * time and in A's paused state.
    */
   const declare = (
     el: HTMLElement,
+    seq: number,
+    first: boolean,
     path: string,
     url: string,
     q: Quality[],
   ) => {
+    dropPendingKey()
     el.querySelectorAll("track").forEach((t) => t.remove())
     const sourceHTML = buildSourceHTML(q)
     if (sourceHTML) {
-      // The video's identity across a source switch (and a re-render of the
-      // same video): position and paused state carry over under the same key.
-      el.setAttribute("resumekey", path)
-      // a plain src of the video before would win over the ladder
-      el.removeAttribute("src")
+      const same = !first && el.getAttribute("resumekey") === path
+      if (!same) el.removeAttribute("resumekey")
       el.querySelectorAll("source").forEach((s) => s.remove())
       const t = document.createElement("template")
       t.innerHTML = sourceHTML
       el.append(t.content)
+      // A plain src of the video before would win over the ladder. It goes
+      // after the ladder is in: a `src` removed while the element has no
+      // <source> child is the host clearing the source outright, and movi
+      // tears the player down to its empty state (attributeChangedCallback,
+      // clearedToNothing).
+      el.removeAttribute("src")
+      if (first) {
+        el.setAttribute("resumekey", path)
+      } else if (!same) {
+        // After movi's reload (a MutationObserver callback and a microtask,
+        // both run before any timer), and only for the video still declared.
+        keyTimer = setTimeout(() => {
+          keyTimer = undefined
+          if (seq === loadSeq && !disposed && player === el)
+            el.setAttribute("resumekey", path)
+        }, 0)
+      }
     } else {
+      // The ladder and the key of the video before leave first, so the
+      // element is clean when movi reads the new src.
       el.removeAttribute("resumekey")
-      el.setAttribute("src", url)
       el.querySelectorAll("source").forEach((s) => s.remove())
+      el.setAttribute("src", url)
     }
   }
 
@@ -209,7 +247,7 @@ export const MoviCore = (props: MoviCoreProps) => {
     subtitleManager?.destroy()
     const manager = new SubtitleManager(null)
     subtitleManager = manager
-    declare(el, path, url, qualities)
+    declare(el, seq, first, path, url, qualities)
     manager.attach(el)
     manager.startPolling()
     await addSubtitles(seq, manager, el, await subtitles)
@@ -242,6 +280,7 @@ export const MoviCore = (props: MoviCoreProps) => {
   onCleanup(() => {
     disposed = true
     loadSeq++
+    dropPendingKey()
     setShouldKeepState(false)
     subtitleManager?.destroy()
     subtitleManager = undefined

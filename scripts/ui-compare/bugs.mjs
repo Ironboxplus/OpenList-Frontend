@@ -2462,6 +2462,58 @@ await spec("viewer-dock", { chrome: true, init: [viewerProbe, listLayout], video
   m = await movi(page)
   c("Shift+N in fullscreen switches the video and stays fullscreen", fsSwitched && m.fullscreen && m.added === 1, m)
   await leaveFullscreen(page)
+  // movi's own bar buttons step the queue the dock loads (itemchange). The
+  // dock's previous, then movi's previous as soon as the title says 02: the
+  // queue's index has to follow the address before 02's fs/get answers, or
+  // the step starts from 03 and lands on 02 again
+  const moviStep = (page, cls) =>
+    page.evaluate((cls) => {
+      const btn = document.querySelector("movi-player")?.shadowRoot?.querySelector(cls)
+      if (!btn) return "no button"
+      if (btn.disabled) return "disabled"
+      btn.click()
+      return ""
+    }, cls)
+  const atVideo = (page, name) =>
+    page
+      .waitForFunction(
+        (name) => {
+          const el = document.querySelector("movi-player")
+          const now = el ? el.getAttribute("src") || el.querySelector("source")?.getAttribute("src") || "" : ""
+          let src = now
+          try {
+            src = decodeURIComponent(now)
+          } catch {}
+          return decodeURI(location.pathname).endsWith(name) && src.includes(name)
+        },
+        name,
+        { timeout: 10000 },
+      )
+      .then(() => true, () => false)
+  const raced = await page.evaluate(async () => {
+    const title = document.querySelector('[data-testid="dock-title"]')
+    const at02 = () => (title?.textContent ?? "").endsWith("02 示例视频.mp4")
+    document.querySelector('[data-testid="dock-prev"]')?.click()
+    if (!title) return "no dock title"
+    if (!at02())
+      await new Promise((done) => {
+        const mo = new MutationObserver(() => at02() && done())
+        mo.observe(title, { childList: true, characterData: true, subtree: true })
+        setTimeout(done, 5000)
+      })
+    if (!at02()) return "the dock's previous did not move to 02"
+    const btn = document.querySelector("movi-player")?.shadowRoot?.querySelector(".movi-prev-btn")
+    if (!btn || btn.disabled) return `movi's previous ${btn ? "disabled" : "missing"}`
+    btn.click()
+    return ""
+  })
+  const toV1ByMovi = await atVideo(page, V1)
+  m = await movi(page)
+  c("movi's previous right after the dock's steps from the new video", !raced && toV1ByMovi && m.added === 1 && m.removed === 0, `${raced} ${pathOf(page)} ${JSON.stringify(m)}`)
+  const nextBtn = await moviStep(page, ".movi-next-btn")
+  const toV2ByMovi = await atVideo(page, V2)
+  m = await movi(page)
+  c("movi's next button switches the video on the same element", !nextBtn && toV2ByMovi && m.added === 1 && m.removed === 0, `${nextBtn} ${pathOf(page)} ${JSON.stringify(m)}`)
   const t2 = await page.evaluate(() => {
     // what moves the scroll from here on, for the report
     const log = (window.__scrolls = [])

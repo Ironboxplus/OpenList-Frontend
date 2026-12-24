@@ -143,8 +143,15 @@ export const Dock = () => {
   // loads once per video
   createEffect(
     on(dockPath, async (p) => {
-      if (!p) return
       const seq = ++loadSeq
+      if (!p) {
+        // Closed: the answer goes with the video. Kept, the dock reopened on
+        // another video handed the element the old one as soon as it had
+        // opened, and that one loaded and played again until the new answer
+        // came (an answer still out for the closed one is dropped too).
+        setSrc(undefined)
+        return
+      }
       const resp = await fsGet(p, isShare() ? "" : password())
       if (seq !== loadSeq || dockPath() !== p) return
       if (resp.code === 200)
@@ -178,14 +185,19 @@ export const Dock = () => {
     const list = videos()
     if (!ready() || !player) return
     player.playlist = list.map((v) => ({ id: idOf(v.name), title: v.name }))
-    const i = untrack(index)
-    if (i >= 0) player.playlistIndex = i
+    // a new queue opens on its first item: put it where the dock is
+    player.playlistIndex = untrack(index)
   })
+  // movi's own previous/next (its bar buttons, Shift+N/P while it has the
+  // focus) step from playlistIndex, so the index follows the address at once.
+  // It used to wait for the video's fs/get: an episode clicked, then movi's
+  // next before that answer came, stepped from the video before. -1: the open
+  // file is not among the folder's videos.
   createEffect(
-    on([src, ready], ([s, r]) => {
-      if (!s || !r || !player) return
+    on([dockPath, ready], ([p, r]) => {
+      if (!p || !r || !player) return
       const i = index()
-      if (i >= 0 && player.playlistIndex !== i) player.playlistIndex = i
+      if (player.playlistIndex !== i) player.playlistIndex = i
     }),
   )
 
